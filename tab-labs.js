@@ -578,6 +578,7 @@ function _labOpenDetail(idx){
       +'<div style="flex:1;font-size:15px;font-weight:800;color:var(--text)">'+_esc(entry.date||'')+'</div>'
       +'<button onclick="_labCloseDetail()" style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;font-weight:700;padding:6px 14px;cursor:pointer;font-family:inherit">Close</button>'
     +'</div>'
+    +_labDrawDateRowHtml(entry)
     +_labEntryCard(entry, entries, idx, true)
     +'</div>';
   document.body.appendChild(ov);
@@ -624,10 +625,7 @@ var LAB_QUICK_KEYS = ['total_t', 'free_t', 'shbg', 'estradiol'];
 
 function _labOpenAddSheet(prefillDate, preselect) {
   if (!_labMarkers) { syncLabMarkersFromAgent().then(function () { _labOpenAddSheet(prefillDate, preselect); }); return; }
-  var today = new Date().toISOString().slice(0, 10);
-  // Optional pre-filled date (e.g. opened from a cycle bloodwork checkpoint); never future.
-  var d0 = (typeof prefillDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prefillDate) && prefillDate <= today) ? prefillDate : today;
-  _labAdd = { date: d0, dose: '', values: {} };
+  _labAdd = { date: _labAddStartDate(prefillDate), dose: '', values: {} };
   // When opened from a cycle checkpoint (#640) with a recommended panel, reveal the
   // full marker list so every recommended marker (incl. advanced ones) is enterable.
   _labMoreOpen = !!(preselect && preselect.length);
@@ -638,6 +636,76 @@ function _labOpenAddSheet(prefillDate, preselect) {
   ol.innerHTML = '<div id="lab-add-sheet" style="background:var(--surface);border-radius:16px 16px 0 0;width:100%;max-width:480px;padding:20px 20px 36px;max-height:88vh;overflow-y:auto"></div>';
   document.body.appendChild(ol);
   _labRenderAddSheet();
+}
+
+// ⚠️ THE DRAW DATE IS NEVER ASSUMED. THE USER ENTERS IT.
+// Henrik, 2026-11-28: "Make user always have to add date do not assume it is today.
+// Results always comes a few dates after draw." The sheet used to open on today's date,
+// so results typed in on the day they arrived were filed two days late — and the curve
+// anchors on the draw date. The one date the sheet may open with is the date of a draw
+// that is already in the record (LOG DRAW, then "Add results"): that date was given by
+// the user, not guessed. A planned checkpoint date is a guess and is not carried in.
+function _labAddStartDate(prefillDate) {
+  if (typeof prefillDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(prefillDate)) return '';
+  return _labEntryOnDate(prefillDate) ? prefillDate : '';
+}
+
+// ── THE DRAW DATE OF A SAVED BLOOD TEST CAN BE CORRECTED ───────────────────
+// Same report: a test saved under the wrong date had no way back except delete and
+// re-type. The detail sheet carries the date as a field with its own save.
+var LAB_DATE_MSG = {
+  missing: 'Enter the date the blood was drawn, then save. Results arrive days after the draw, so the app does not assume today.',
+  future:  'The draw date cannot be in the future. Pick the day the blood was taken, then save.',
+  taken:   'There is already a blood test on that date. Delete one of the two first (Delete on its card), then set the date.',
+  failed:  'The date was not saved. Check the connection and press SAVE DATE again.'
+};
+function _labDrawDateRowHtml(entry) {
+  if (!entry || !entry.id) return '';
+  var today = new Date().toISOString().slice(0, 10);
+  var lSty = 'font-size:11px;font-weight:700;letter-spacing:0.5px;color:var(--muted);text-transform:uppercase;margin-bottom:6px;display:block';
+  var iSty = 'background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--text);font-size:15px;font-family:inherit;outline:none;flex:1;min-width:0;box-sizing:border-box';
+  return '<div style="margin:0 4px 12px"><label style="' + lSty + '">DRAW DATE</label>'
+    + '<div style="display:flex;gap:8px;align-items:center">'
+    + '<input id="lab-detail-date" type="date" value="' + _esc(entry.date || '') + '" max="' + today + '" style="' + iSty + '">'
+    + '<button onclick="_labSaveEntryDate(\'' + _esc(entry.id) + '\')" style="background:var(--accent);color:#000;border:none;border-radius:8px;padding:11px 14px;font-size:12px;font-weight:800;letter-spacing:0.4px;cursor:pointer;font-family:inherit;flex-shrink:0">SAVE DATE</button>'
+    + '</div></div>';
+}
+// Why a new date is refused, or '' when it can be saved. One blood test per date holds
+// here as it does for LOG DRAW and the add sheet.
+function _labDateChangeProblem(id, date) {
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return LAB_DATE_MSG.missing;
+  if (date > new Date().toISOString().slice(0, 10)) return LAB_DATE_MSG.future;
+  var clash = (_tcBwEntries || []).some(function (e) { return e && e.date === date && e.id !== id; });
+  return clash ? LAB_DATE_MSG.taken : '';
+}
+async function _labSaveEntryDate(id, dateStr) {
+  if (!id) return false;
+  var el = (typeof document !== 'undefined') ? document.getElementById('lab-detail-date') : null;
+  var date = (typeof dateStr === 'string') ? dateStr : (el ? el.value : '');
+  var cur = (_tcBwEntries || []).filter(function (e) { return e && e.id === id; })[0];
+  if (cur && cur.date === date) return true;
+  var problem = _labDateChangeProblem(id, date);
+  if (problem) { alert(problem); return false; }
+  var h = (typeof authHeaders === 'function') ? authHeaders() : null;
+  if (!h) { alert('Sign in required.'); return false; }
+  try {
+    var r = await fetch(AGENT_URL + '/bloodwork/' + encodeURIComponent(id), {
+      method: 'PUT',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, h),
+      body: JSON.stringify({ date: date })
+    });
+    if (!r.ok) { alert(LAB_DATE_MSG.failed); return false; }
+  } catch (_e) { alert(LAB_DATE_MSG.failed); return false; }
+  _tcBwEntries = null;
+  if (typeof _tcBwLoading !== 'undefined') _tcBwLoading = true;
+  await _tcFetchBwEntries();
+  buildLabs();
+  // The list is sorted by date, so the test may sit at a new index: stay on the same test.
+  var entries = _tcBwEntries || [];
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i] && entries[i].id === id) { _labOpenDetail(i); break; }
+  }
+  return true;
 }
 
 function _labCloseAddSheet() {
@@ -762,8 +830,8 @@ function _labRenderAddSheet() {
 async function _labConfirmAdd() {
   if (!_labAdd) return;
   var date = _labAdd.date;
-  if (!date) { alert('Date is required.'); return; }
-  if (date > new Date().toISOString().slice(0, 10)) { alert('Blood test date cannot be in the future.'); return; }
+  if (!date) { alert(LAB_DATE_MSG.missing); return; }
+  if (date > new Date().toISOString().slice(0, 10)) { alert(LAB_DATE_MSG.future); return; }
 
   var markers = {};
   Object.keys(_labAdd.values).forEach(function (k) {

@@ -16255,6 +16255,71 @@ if (typeof G._labDrawStatus === 'function') {
     G.buildLabs = _caSave.bl; G._labCloseAddSheet = _caSave.close;
   }
 
+  // ── THE DRAW DATE IS NEVER ASSUMED, AND A SAVED ONE CAN BE CORRECTED ─────
+  // Henrik, 2026-11-28: "Make user always have to add date do not assume it is today.
+  // Results always comes a few dates after draw." His 26 Nov draw was filed as 28 Nov,
+  // the day the results arrived, because the sheet opened on today's date.
+  if (typeof G._labAddStartDate === 'function') {
+    const _ddSave = {bw:G._tcBwEntries, add:G._labAdd, al:G.alert, f:G.fetch,
+                     fetchBw:G._tcFetchBwEntries, bl:G.buildLabs, od:G._labOpenDetail};
+    const _today = new Date().toISOString().slice(0, 10);
+    G._tcBwEntries = [{id:'draw-1', date:'2026-11-26'}];
+    check('the add sheet opens with no date rather than today',
+      G._labAddStartDate() === '' && G._labAddStartDate(undefined) === '', JSON.stringify(G._labAddStartDate()));
+    check('  …a planned checkpoint date with no draw on it is not carried in either',
+      G._labAddStartDate(_today) === '' && G._labAddStartDate('2026-11-20') === '');
+    check('  …while the date of a draw already in the record is',
+      G._labAddStartDate('2026-11-26') === '2026-11-26');
+    check('  …and the sheet takes its start date from that one place',
+      /_labAdd = \{ date: _labAddStartDate\(prefillDate\)/.test(_ldSrc));
+
+    const _alerts = []; const _sent2 = [];
+    G.alert = (m) => { _alerts.push(String(m)); };
+    G._tcFetchBwEntries = async () => {};
+    G.buildLabs = () => {};
+    G._labOpenDetail = () => {};
+    G.fetch = async (url, opt) => {
+      _sent2.push({url:String(url), method:(opt||{}).method, body:(opt&&opt.body)?JSON.parse(opt.body):null});
+      return {ok:true, status:200, json:async()=>({})};
+    };
+    G._labAdd = {date:'', dose:'', values:{total_t:{value:'64', unit:''}}};
+    let _p = G._labConfirmAdd(); if (_p && _p.catch) _p.catch(() => {});
+    check('saving results with no date writes nothing and says what to do',
+      _sent2.length === 0 && _alerts.length === 1 && /date the blood was drawn/.test(_alerts[0]),
+      JSON.stringify([_sent2, _alerts]));
+
+    // Correcting the date of a saved test.
+    const _row = G._labDrawDateRowHtml({id:'wrong', date:'2026-11-28'});
+    check('a saved blood test shows its draw date as an editable field with its own save',
+      /type="date"/.test(_row) && /value="2026-11-28"/.test(_row) && /_labSaveEntryDate\('wrong'\)/.test(_row), _row);
+    check('  …and the detail sheet renders it',
+      /_labDrawDateRowHtml\(entry\)\s*\+_labEntryCard/.test(_ldSrc));
+    G._tcBwEntries = [{id:'wrong', date:'2026-11-28', total_t:64}, {id:'other', date:'2026-09-15', total_t:43.3}];
+    _alerts.length = 0; _sent2.length = 0;
+    _p = G._labSaveEntryDate('wrong', '2026-11-26'); if (_p && _p.catch) _p.catch(() => {});
+    check('changing the draw date updates that test and nothing else',
+      _sent2.length === 1 && _sent2[0].method === 'PUT' && /\/bloodwork\/wrong$/.test(_sent2[0].url) &&
+      JSON.stringify(_sent2[0].body) === '{"date":"2026-11-26"}', JSON.stringify(_sent2));
+    _sent2.length = 0;
+    _p = G._labSaveEntryDate('wrong', '2026-09-15'); if (_p && _p.catch) _p.catch(() => {});
+    check('  …a date that already holds another blood test is refused, with the way out',
+      _sent2.length === 0 && _alerts.length === 1 && /already a blood test/.test(_alerts[0]) && /Delete/.test(_alerts[0]),
+      JSON.stringify([_sent2, _alerts]));
+    _alerts.length = 0;
+    _p = G._labSaveEntryDate('wrong', ''); if (_p && _p.catch) _p.catch(() => {});
+    _p = G._labSaveEntryDate('wrong', '2999-01-01'); if (_p && _p.catch) _p.catch(() => {});
+    check('  …and so are an empty date and a future one',
+      _sent2.length === 0 && _alerts.length === 2 && /future/.test(_alerts[1]), JSON.stringify(_alerts));
+    _alerts.length = 0;
+    _p = G._labSaveEntryDate('wrong', '2026-11-28'); if (_p && _p.catch) _p.catch(() => {});
+    check('  …an unchanged date sends nothing', _sent2.length === 0 && _alerts.length === 0);
+
+    G._tcBwEntries = _ddSave.bw; G._labAdd = _ddSave.add; G.alert = _ddSave.al; G.fetch = _ddSave.f;
+    G._tcFetchBwEntries = _ddSave.fetchBw; G.buildLabs = _ddSave.bl; G._labOpenDetail = _ddSave.od;
+  } else {
+    check('the add sheet opens with no date rather than today', false, '_labAddStartDate missing');
+  }
+
   // ── WHAT WAS ON BOARD AT A DRAW IS DERIVED, NOT TYPED ────────────────────
   // Henrik, 2026-09-16: "App knows exactly how much testosterone I been taking, and the
   // current ramp up is impossible for an end user to just say a weekly dosage, its a
