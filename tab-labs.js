@@ -117,6 +117,103 @@ function _labFlagMeta(flag, safety) {
   return { label: '', color: 'var(--muted2)' };
 }
 
+// ── FREE T, CALCULATED WHEN THE DRAW DID NOT MEASURE IT ─────────────────────
+// Henrik, 2026-11-28: "I need a Free T calculation when the draw didn't include them.
+// Based on earlier draws or population averages if no SHBG has been measured." His 26 Nov
+// draw has total T 64 but no free T and no SHBG, so the app showed nothing for free T.
+//
+// Free T comes from total T and SHBG through the Vermeulen equation — the same binding
+// model T-Calc plots (`_tcVermeulenFT`, one implementation, not copied here). The only
+// question is which SHBG to use when this draw has none:
+//   1. this draw's own SHBG, if entered;
+//   2. else the most recent EARLIER draw's SHBG (SHBG moves slowly; a recent one is a
+//      better estimate than a population guess);
+//   3. else the population-average SHBG for the user's age (`_tcShbgBaselineForAge`).
+// A measured free T is never overridden — this only fills a gap. pmol/L throughout
+// (the one free-T unit); a derived value is labelled "calculated", never shown as measured.
+function _labAge() {
+  var by = (typeof _tcp !== 'undefined' && _tcp && _tcp.birthYear) ? parseInt(_tcp.birthYear, 10) : 0;
+  return (by > 0) ? (new Date().getFullYear() - by) : 0;
+}
+
+// Returns {ft (pmol/L, rounded), shbg (nmol/L), basis} or null. tt and ownShbg are
+// canonical (nmol/L); ownShbg 0/absent triggers the fallback chain. `self` is the entry
+// being filled (excluded from the earlier-draw search); null from the add sheet.
+function _labFreeTFrom(tt, ownShbg, date, entries, self) {
+  if (!(tt > 0) || typeof _tcVermeulenFT !== 'function') return null;
+  var shbg = (ownShbg > 0) ? ownShbg : 0, basis = '';
+  if (shbg > 0) {
+    basis = 'SHBG measured in this test';
+  } else if (date) {
+    // most recent earlier (or same-date) draw that has an SHBG
+    var best = 0, bestDate = '';
+    (entries || []).forEach(function (e) {
+      if (!e || e === self) return;
+      if (self && self.id && e.id === self.id) return;
+      if (!e.date || e.date > date) return;          // earlier or same day only
+      var s = _labCanonical(e, 'shbg');
+      if (s > 0 && e.date >= bestDate) { best = s; bestDate = e.date; }
+    });
+    if (best > 0) { shbg = best; basis = 'SHBG from your ' + bestDate + ' test'; }
+  }
+  if (!(shbg > 0)) {
+    var pop = (typeof _tcShbgBaselineForAge === 'function') ? _tcShbgBaselineForAge(_labAge()) : 0;
+    if (pop > 0) { shbg = pop; basis = 'population-average SHBG for your age'; }
+  }
+  if (!(shbg > 0)) return null;
+  var ft = _tcVermeulenFT(tt, shbg);
+  if (!(ft > 0)) return null;
+  return { ft: Math.round(ft), shbg: Math.round(shbg * 10) / 10, basis: basis };
+}
+
+// For a stored entry: derive free T only when it was not measured and total T is present.
+function _labDerivedFreeT(entry, entries) {
+  if (!entry) return null;
+  if (_labCanonical(entry, 'free_t') != null) return null;
+  var tt = _labCanonical(entry, 'total_t');
+  if (!(tt > 0)) return null;
+  var shbg = _labCanonical(entry, 'shbg');
+  return _labFreeTFrom(tt, shbg > 0 ? shbg : 0, entry.date || '', entries, entry);
+}
+
+// One renderer for the calculated free-T card, used by the add sheet and the entry card.
+// ⚠️ The raw Vermeulen cFT is shown, never scaled. Calculated free T (cFT-V) overestimates
+// a direct assay — centrally ~1.19x, up to ~1.5x (Fiers 2018, PMID 29618085; backend doc
+// 17, the model-vs-measured gap). The settled rule is to REPORT that gap, not correct it
+// (VERMEULEN_MEASURED_BIAS "not_a_correction_factor"), so the card states it in words and
+// applies no factor. This is the same model T-Calc plots, so the two stay consistent.
+function _labDerivedFTCard(d) {
+  if (!d) return '';
+  return '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:0 0 12px">'
+    + '<div style="font-size:11px;font-weight:700;letter-spacing:0.5px;color:var(--muted);text-transform:uppercase;margin-bottom:4px">Free testosterone · calculated</div>'
+    + '<div style="font-size:15px;font-weight:700;color:var(--text)">' + d.ft + ' <span style="font-size:12px;color:var(--muted2);font-weight:400">pmol/L</span></div>'
+    + '<div style="font-size:10.5px;color:var(--muted2);margin-top:4px;line-height:1.45">Vermeulen (cFT) from total T and ' + _esc(d.basis)
+    + ' (SHBG ' + d.shbg + ' nmol/L). A calculated free T reads higher than a direct lab assay. '
+    + 'Enter a measured free T to replace it.</div></div>';
+}
+
+// The add sheet's calculated free-T line, refreshed in place as the inputs change.
+function _labAddDerivedFTHtml() {
+  if (!_labAdd) return '';
+  function canon(key) {
+    var v = _labAdd.values[key];
+    if (!v || v.value === '' || v.value == null) return null;
+    var n = parseDec(v.value);
+    if (isNaN(n)) return null;
+    var m = _labMarkerIndex[key] || {};
+    return _labConvert(m, n, (v.unit && v.unit !== m.unit) ? v.unit : '');
+  }
+  if (canon('free_t') != null) return '';   // measured — nothing to derive
+  var tt = canon('total_t');
+  if (!(tt > 0)) return '';
+  var shbg = canon('shbg');
+  return _labDerivedFTCard(_labFreeTFrom(tt, shbg > 0 ? shbg : 0, _labAdd.date, _tcBwEntries, null));
+}
+function _labRefreshDerivedFT() {
+  var host = (typeof document !== 'undefined') ? document.getElementById('lab-ft-derived') : null;
+  if (host) host.innerHTML = _labAddDerivedFTHtml();
+}
+
 // value stored on an entry for a marker key: prefer the unified `markers` map,
 // fall back to the legacy top-level total_t/shbg/free_t mirrors.
 function _labEntryValue(entry, key) {
@@ -491,7 +588,9 @@ function _labEntryCard(entry, entries, idx, expanded) {
       + 'Blood taken on this date. The T-Calc curve anchors on the day of the draw, so entering the results later keeps them tied to the right day.</div>'
       + '<button onclick="_labOpenAddSheet(\'' + _esc(entry.date || '') + '\')" style="width:100%;background:var(--accent);color:#000;border:none;border-radius:9px;padding:10px;font-size:12.5px;font-weight:800;cursor:pointer;font-family:inherit">Add results</button>'
       + '</div>'
-    : '<div style="padding:2px 16px 6px">' + rows + moreBtn + '</div>';
+    : '<div style="padding:2px 16px 6px">'
+      + (_labDerivedFreeT(entry, entries) ? '<div style="padding:6px 0 2px">' + _labDerivedFTCard(_labDerivedFreeT(entry, entries)) + '</div>' : '')
+      + rows + moreBtn + '</div>';
   return '<div class="card"><div class="card-header">' +
     '<div class="card-title-wrap"><div class="card-dot" style="background:' + (pending ? 'var(--accent4)' : 'var(--accent)') + '"></div>' +
     '<div class="card-title" style="font-size:14px">' + _esc(dateLabel) + '</div></div>' + ctx +
@@ -738,16 +837,22 @@ function _labInput(key) {
 function _labSetVal(key, v) {
   if (!_labAdd.values[key]) _labAdd.values[key] = { value: '', unit: (_labMarkerIndex[key] || {}).unit || '' };
   _labAdd.values[key].value = v;
+  // Total T, SHBG and free T all change the calculated free T — refresh it in place
+  // (never a re-render, which would tear out the input being typed into).
+  if (key === 'total_t' || key === 'shbg' || key === 'free_t') _labRefreshDerivedFT();
 }
 function _labSetUnit(key, u) {
   if (!_labAdd.values[key]) _labAdd.values[key] = { value: '', unit: u };
   _labAdd.values[key].unit = u;
+  if (key === 'total_t' || key === 'shbg' || key === 'free_t') _labRefreshDerivedFT();
 }
 function _labSetDate(v) {
   _labAdd.date = v;
   // In place, never a re-render — see the note above _labDoseAtDrawHtml.
   var host = (typeof document !== 'undefined') ? document.getElementById('lab-dose-derived') : null;
   if (host) host.innerHTML = _labDoseAtDrawHtml(v);
+  // The date decides which earlier draws can lend their SHBG, so the free-T estimate too.
+  _labRefreshDerivedFT();
 }
 function _labSetDose(v) { _labAdd.dose = v; }
 function _labToggleMore() { _labMoreOpen = !_labMoreOpen; _labRenderAddSheet(); }
@@ -799,6 +904,10 @@ function _labRenderAddSheet() {
   // Quick, common markers first (progressive disclosure).
   h += '<div style="font-size:11px;color:var(--muted2);margin-bottom:8px;font-weight:700;letter-spacing:0.5px">COMMON</div>';
   LAB_QUICK_KEYS.forEach(function (k) { if (_labMarkerIndex[k]) h += _labInput(k); });
+
+  // Free T the draw did not measure, calculated from total T + SHBG (own, earlier draw,
+  // or population). Refreshed in place by _labRefreshDerivedFT as the inputs change.
+  h += '<div id="lab-ft-derived">' + _labAddDerivedFTHtml() + '</div>';
 
   // ── DOSE AT DRAW: ANSWERED, THEN OFFERED FOR CORRECTION ──────────────────
   // The app computes this from the logged injections now. The field stays, because the

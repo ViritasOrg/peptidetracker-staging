@@ -16320,6 +16320,80 @@ if (typeof G._labDrawStatus === 'function') {
     check('the add sheet opens with no date rather than today', false, '_labAddStartDate missing');
   }
 
+  // ── FREE T IS CALCULATED WHEN THE DRAW DID NOT MEASURE IT ────────────────
+  // Henrik, 2026-11-28: "I need a Free T calculation when the draw didn't include them.
+  // Based on earlier draws or population averages if no SHBG has been measured." His 26 Nov
+  // draw: total T 64, no free T, no SHBG. The SHBG source falls through own → earlier draw
+  // → population; the Vermeulen cFT is shown raw (overestimates a direct assay), never scaled.
+  if (typeof G._labFreeTFrom === 'function' && typeof G._tcVermeulenFT === 'function') {
+    const _vSave = {bw:G._tcBwEntries, tcp:G._tcp, sb:G._tcShbgBaseline, add:G._labAdd};
+    const _earlier = [
+      {id:'jun', date:'2026-06-26', total_t:17, free_t:217, shbg:45},
+      {id:'sep', date:'2026-09-15', total_t:43.3, free_t:634, shbg:39},
+    ];
+    const _now = {id:'nov', date:'2026-11-26', total_t:64};
+
+    // Own SHBG wins.
+    let d = G._labFreeTFrom(64, 39, '2026-11-26', _earlier, _now);
+    check('free T is calculated from total T and the draw’s own SHBG',
+      !!d && d.ft === Math.round(G._tcVermeulenFT(64, 39)) && /this test/.test(d.basis), JSON.stringify(d));
+
+    // No own SHBG → most recent EARLIER draw's SHBG (Sep 39, not Jun 45).
+    d = G._labFreeTFrom(64, 0, '2026-11-26', _earlier, _now);
+    check('…else the most recent earlier draw’s SHBG (Sep 39, not Jun 45)',
+      !!d && d.ft === Math.round(G._tcVermeulenFT(64, 39)) && /2026-09-15/.test(d.basis), JSON.stringify(d));
+
+    // A later draw never lends its SHBG backwards.
+    d = G._labFreeTFrom(43.3, 0, '2026-09-15', _earlier, _earlier[1]);
+    check('…and a later draw never lends its SHBG to an earlier one',
+      !!d && /2026-06-26/.test(d.basis), JSON.stringify(d));
+
+    // No SHBG anywhere → population baseline for age.
+    G._tcp = {birthYear: String(new Date().getFullYear() - 44)};
+    G._tcShbgBaseline = {default: 0, bands: [{max_age: 100, value: 35}]};
+    d = G._labFreeTFrom(64, 0, '2026-11-26', [{id:'x', date:'2026-01-01', total_t:20}], _now);
+    check('…else the population-average SHBG for the user’s age',
+      !!d && d.ft === Math.round(G._tcVermeulenFT(64, 35)) && /population/.test(d.basis), JSON.stringify(d));
+
+    // A measured free T is never overridden; total T alone with no SHBG source yields nothing.
+    check('a draw with a measured free T is never given a calculated one',
+      G._labDerivedFreeT({id:'m', date:'2026-11-26', total_t:64, free_t:900, markers:{free_t:{value:900}}}, _earlier) === null);
+    G._tcShbgBaseline = null;
+    check('…and with no SHBG anywhere and no population table, nothing is shown',
+      G._labFreeTFrom(64, 0, '2026-11-26', [], _now) === null);
+
+    // The raw Vermeulen value is shown, never scaled down toward a direct assay.
+    G._tcShbgBaseline = _vSave.sb;
+    const _card = G._labDerivedFTCard(G._labFreeTFrom(64, 39, '2026-11-26', _earlier, _now));
+    check('the calculated free-T card shows the raw cFT and says it reads high',
+      /1637/.test(_card.replace(/[^0-9]/g,' ').split(' ').join(' ')) || new RegExp(String(Math.round(G._tcVermeulenFT(64,39)))).test(_card));
+    check('…and the card states a calculated free T reads higher than a direct assay',
+      /reads higher than a direct lab assay/.test(_card) && /Vermeulen/.test(_card));
+
+    // The add sheet renders the live container and derives for a total-T-only draw.
+    check('the add sheet renders the calculated free-T container',
+      /id="lab-ft-derived"/.test(_ldSrc) && /_labAddDerivedFTHtml\(\)/.test(_ldSrc));
+    check('…and refreshes it in place when total T, SHBG, free T or the date change',
+      /key === 'total_t' \|\| key === 'shbg' \|\| key === 'free_t'\) _labRefreshDerivedFT/.test(_ldSrc) &&
+      /_labRefreshDerivedFT\(\);\s*\n\}/.test(_ldSrc.replace(/\r/g,'')));
+    G._labAdd = {date:'2026-11-26', dose:'', values:{total_t:{value:'64', unit:''}}};
+    G._tcBwEntries = _earlier;
+    const _addHtml = G._labAddDerivedFTHtml();
+    check('…and the add sheet derives free T from total T 64 with the earlier SHBG',
+      /Free testosterone/.test(_addHtml) && new RegExp(String(Math.round(G._tcVermeulenFT(64,39)))).test(_addHtml), _addHtml.slice(0,120));
+    G._labAdd = {date:'2026-11-26', dose:'', values:{total_t:{value:'64', unit:''}, free_t:{value:'900', unit:''}}};
+    check('…and shows nothing once a free T is entered',
+      G._labAddDerivedFTHtml() === '');
+
+    // The detail/edit view (expanded entry card) carries the calculated free-T row.
+    check('the draw detail view shows the calculated free-T row',
+      /_labDerivedFreeT\(entry, entries\) \? [\s\S]{0,120}_labDerivedFTCard/.test(_ldSrc));
+
+    G._tcBwEntries = _vSave.bw; G._tcp = _vSave.tcp; G._tcShbgBaseline = _vSave.sb; G._labAdd = _vSave.add;
+  } else {
+    check('free T is calculated from total T and the draw’s own SHBG', false, '_labFreeTFrom missing');
+  }
+
   // ── WHAT WAS ON BOARD AT A DRAW IS DERIVED, NOT TYPED ────────────────────
   // Henrik, 2026-09-16: "App knows exactly how much testosterone I been taking, and the
   // current ramp up is impossible for an end user to just say a weekly dosage, its a
