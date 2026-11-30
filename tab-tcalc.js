@@ -2400,18 +2400,39 @@ function _tcE2Series(ttAtFn, totalDays, bwEntries, aiMgPerDay) {
   // a date from one row and a value from another, the calibration bug the free-T
   // model already guards). A future-dated row is not a measurement yet.
   var todayStr = (function(){ var d=new Date(); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); })();
-  var vmax = null, calDraw = null;
+  var vmax = null, calDraw = null, pairs = [];
   var rows = Array.isArray(bwEntries) ? bwEntries : [];
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i] || {};
     var tt = parseDec(r.total_t), e2 = parseDec((r.estradiol != null) ? r.estradiol : (r.markers && r.markers.estradiol && r.markers.estradiol.value));
     if (tt > 0 && e2 > 0 && r.date && r.date <= todayStr) {
-      if (!calDraw || r.date > calDraw.date) {        // newest usable paired draw wins
-        calDraw = { date: r.date, tt: tt, e2: e2 };
-      }
+      pairs.push({ date: r.date, tt: tt, e2: e2 });
+      if (!calDraw || r.date > calDraw.date) calDraw = { date: r.date, tt: tt, e2: e2 };  // newest wins
     }
   }
-  if (calDraw) vmax = calDraw.e2 * (km + calDraw.tt) / calDraw.tt;   // personal scale
+  // Km source: sourced literature value by default. With ≥2 paired draws, try to fit BOTH
+  // Vmax and Km (personal curvature) by Lineweaver-Burk — a line through (1/T, 1/E2), where
+  // slope=Km/Vmax and intercept=1/Vmax. Accept ONLY a physical fit (Vmax>0 AND Km>0): a
+  // saturating curve needs E2:T to FALL as T rises, so draws where it rises give a negative
+  // Km and are rejected, keeping the sourced Km and the newest-draw scale. (Mirrors the
+  // free-T model fitting β from ≥2 labs and falling back to the population value.)
+  var kmFitted = null, fitN = 0;
+  if (pairs.length >= 2) {
+    var _n=0,_sx=0,_sy=0,_sxx=0,_sxy=0;
+    for (var _p=0; _p<pairs.length; _p++) {
+      var _x=1/pairs[_p].tt, _y=1/pairs[_p].e2;
+      _n++; _sx+=_x; _sy+=_y; _sxx+=_x*_x; _sxy+=_x*_y;
+    }
+    var _den=_n*_sxx-_sx*_sx;
+    if (Math.abs(_den) > 1e-12) {
+      var _slope=(_n*_sxy-_sx*_sy)/_den;          // Km/Vmax
+      var _inter=(_sy-_slope*_sx)/_n;             // 1/Vmax
+      var _vmaxFit=_inter>0 ? 1/_inter : -1;
+      var _kmFit=(_vmaxFit>0) ? _slope*_vmaxFit : -1;
+      if (_vmaxFit>0 && _kmFit>0) { vmax=_vmaxFit; km=_kmFit; kmFitted=_kmFit; fitN=_n; }
+    }
+  }
+  if (vmax == null && calDraw) vmax = calDraw.e2 * (km + calDraw.tt) / calDraw.tt;  // personal scale, sourced Km
 
   var n = totalDays + 1;
   // mid is a plain Array (not Float64Array) because a Float64Array coerces null→0, and
@@ -2450,10 +2471,20 @@ function _tcE2Series(ttAtFn, totalDays, bwEntries, aiMgPerDay) {
       mid[t] = null; lo[t] = 0; hi[t] = 0;                 // no scale → no numbers
     }
   }
+  var scaleNote = kmFitted
+    ? ('Personal curve fitted from ' + fitN + ' paired draws (Km ' + kmFitted.toFixed(1) + ' nM, your own aromatisation).')
+    : (calDraw
+        ? ('Scaled to your ' + calDraw.date + ' draw (TT ' + calDraw.tt + ', E2 ' + calDraw.e2 + '). Saturable curve, sourced Km 1.83 nM (Lakshman 2010). '
+            + (pairs.length >= 2
+                ? 'Your draws don’t yet support a personal curvature fit (E2 rose faster than T, which a saturating curve can’t hold) — a draw taken at the same dose and point in the week would.'
+                : 'A second paired draw unlocks a personal curvature fit.'))
+        : '');
   return {
     unit: 'pmol/L',
     calibrated: !!vmax,
     calDraw: calDraw,
+    pairCount: pairs.length,
+    kmFitted: kmFitted, fitN: fitN,
     mid: mid, lo: lo, hi: hi,
     aiBand: aiBand, aiMgPerDay: aiMgPerDay || 0, aiReductionAtAnchor: fullDrop,
     km: km, vmax: vmax,
@@ -2461,7 +2492,7 @@ function _tcE2Series(ttAtFn, totalDays, bwEntries, aiMgPerDay) {
       ? 'Add a blood test with BOTH total testosterone and estradiol on the same draw to predict your E2.'
       : (aiBand
           ? 'E2 shown as a band: your aromatase-inhibitor dose is below the only sourced dose (1 mg/day anastrozole), so the drop is bounded by 0% and ~' + Math.round(fullDrop*100) + '%. Two draws with the AI running will pin your response.'
-          : 'Scaled to your ' + calDraw.date + ' draw (TT ' + calDraw.tt + ', E2 ' + calDraw.e2 + '). Saturable curve, aromatase Km 1.83 nM (Lakshman 2010).')
+          : scaleNote)
   };
 }
 
@@ -5290,7 +5321,14 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
   var ctx = canvas.getContext('2d');
   ctx.scale(dpr, dpr);
 
-  var PAD = {top:12, right:14, bottom:26, left:52};
+  // Estradiol overlay: plotted on its OWN right-hand axis (E2 ~40-600 pmol/L sits far
+  // below free T ~200-2500 on a shared axis and would read as a flat line). Only when a
+  // calibrated prediction exists; an uncalibrated band stays in the card, not the chart.
+  var _e2 = _S.e2;
+  var _e2draw = !!(_e2 && _e2.calibrated && calFT);
+  var _E2_COL = '#e879c9';
+
+  var PAD = {top:12, right: _e2draw ? 48 : 14, bottom:26, left:52};
   var cW  = cssW - PAD.left - PAD.right;
   var cH  = cssH - PAD.top  - PAD.bottom;
 
@@ -5355,6 +5393,20 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
 
   function xOf(t){ return PAD.left + ((t - xStart) / (xEnd - xStart)) * cW; }
   function yOf(v){ return PAD.top  + cH - (v / vMax) * cH; }
+
+  // E2 right-axis scale: max of the E2 band over the VISIBLE window (so the axis tracks
+  // the zoom, like the free-T axis). Its own scale, never shared with free T.
+  var _e2Max = 0;
+  if (_e2draw) {
+    for (var _em = xStart; _em <= xEnd; _em++) {
+      var _ev = (_e2.hi && isFinite(_e2.hi[_em])) ? _e2.hi[_em]
+              : (_e2.mid && _e2.mid[_em] != null && isFinite(_e2.mid[_em]) ? _e2.mid[_em] : 0);
+      if (_ev > _e2Max) _e2Max = _ev;
+    }
+    if (!(_e2Max > 0)) _e2draw = false;
+  }
+  var _e2VMax = _e2Max * 1.15;
+  function yOfE2(v){ return PAD.top + cH - (v / _e2VMax) * cH; }
 
   var winDays = xEnd - xStart;
   var gridStep = winDays <= 7 ? 1 : winDays <= 30 ? 5 : xDays <= 28 ? 7 : xDays <= 84 ? 14 : 28;
@@ -5496,6 +5548,50 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
   // not also need to degrade the line itself.
   ctx.strokeStyle = lineColor; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
   ctx.setLineDash([]);
+
+  // ── ESTRADIOL (E2) OVERLAY — right axis, pink ────────────────────────────────
+  // The band (lo..hi) shaded, the central line solid. When the central line is null
+  // (a sub-anchor aromatase-inhibitor dose) only the band is drawn — never a false
+  // point. Same visible window as free T; its own y-scale (yOfE2).
+  if (_e2draw) {
+    var _e2clip = function(v){ return (isFinite(v) && v >= 0) ? v : 0; };
+    if (_e2.lo && _e2.hi) {
+      ctx.beginPath();
+      ctx.moveTo(xOf(xStart), yOfE2(_e2clip(_e2.hi[xStart])));
+      for (var _eh = xStart + 1; _eh <= xEnd; _eh++) ctx.lineTo(xOf(_eh), yOfE2(_e2clip(_e2.hi[_eh])));
+      for (var _elo = xEnd; _elo >= xStart; _elo--) ctx.lineTo(xOf(_elo), yOfE2(_e2clip(_e2.lo[_elo])));
+      ctx.closePath();
+      ctx.fillStyle = _E2_COL + '22'; ctx.fill();
+    }
+    if (_e2.mid) {
+      ctx.beginPath();
+      var _eStarted = false;
+      for (var _ec = xStart; _ec <= xEnd; _ec++) {
+        var _emv = _e2.mid[_ec];
+        if (_emv == null || !isFinite(_emv)) { _eStarted = false; continue; }
+        var _ex = xOf(_ec), _ey = yOfE2(_emv);
+        if (!_eStarted) { ctx.moveTo(_ex, _ey); _eStarted = true; } else { ctx.lineTo(_ex, _ey); }
+      }
+      ctx.strokeStyle = _E2_COL; ctx.lineWidth = 1.75; ctx.lineJoin = 'round'; ctx.stroke();
+    }
+    // Right axis ticks in the E2 colour, so which line reads off which axis is clear.
+    ctx.fillStyle = _E2_COL; ctx.font = '9px -apple-system,system-ui,sans-serif';
+    ctx.textAlign = 'left';
+    for (var _et = 0; _et <= 3; _et++) {
+      var _etv = _e2VMax * _et / 3;
+      ctx.fillText(String(Math.round(_etv)), PAD.left + cW + 4, yOfE2(_etv) + 3);
+    }
+    ctx.font = '8px -apple-system,system-ui,sans-serif';
+    ctx.fillText('E2', PAD.left + cW + 4, PAD.top - 2);
+    // Legend: Free T (left axis) vs E2 (right axis).
+    ctx.font = '9px -apple-system,system-ui,sans-serif';
+    ctx.fillStyle = lineColor; ctx.fillRect(PAD.left + 2, PAD.top + 2, 10, 2);
+    ctx.fillStyle = '#aaa'; ctx.fillText('Free T', PAD.left + 15, PAD.top + 6);
+    var _lgx = PAD.left + 15 + ctx.measureText('Free T').width + 10;
+    ctx.fillStyle = _E2_COL; ctx.fillRect(_lgx, PAD.top + 2, 10, 2);
+    ctx.fillStyle = '#aaa'; ctx.fillText('E2' + (_e2.aiBand ? ' (band)' : ''), _lgx + 13, PAD.top + 6);
+    ctx.textAlign = 'start';
+  }
 
   // ── PER-ESTER ATTRIBUTION LINES ────────────────────────────────────────────
   // Drawn ON TOP of the total, not under it: they sit below it by construction and
