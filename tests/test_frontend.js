@@ -9163,16 +9163,48 @@ console.log('\n── Injection site (Today) ───────────�
         '2026-08-29':[mk('t1','2026-08-29',null,{logged:false})],
         '2026-08-30':[mk('fut','2026-08-30','r_lat')]};
       const cur = {id:'t1', date:'2026-08-29', compound_id:'enanthate', tier:'trt', logged:false};
-      check('an oil shows its last three sites, most recent first, from cache and history',
-        G._injRecentSites(cur,3).join('-') === 'L3s-R1-L1', G._injRecentSites(cur,3).join('-'));
+      // Oldest first, the most recent LAST (Henrik, 2026-11-30: read newest first, the
+      // label had him about to inject the same muscle two days running).
+      check('an oil shows its last three sites in the order they happened, the most recent last, from cache and history',
+        G._injRecentSites(cur,3).join('-') === 'L1-R1-L3s', G._injRecentSites(cur,3).join('-'));
+      check('  …so the last entry of the list is the latest injection',
+        G._injRecentSites(cur,3).slice(-1)[0] === 'L3s', G._injRecentSites(cur,3).join('-'));
       check('  …on the name itself, joined by dashes',
-        G._todayRowName(Object.assign({compound_name:'Testosterone Enanthate'}, cur)) === 'Testosterone Enanthate L3s-R1-L1',
+        G._todayRowName(Object.assign({compound_name:'Testosterone Enanthate'}, cur)) === 'Testosterone Enanthate L1-R1-L3s',
         G._todayRowName(Object.assign({compound_name:'Testosterone Enanthate'}, cur)));
       G._injectionsCache['2026-08-22'][0].logged = false;
       check('  …counting only doses actually taken',
-        G._injRecentSites(cur,3).join('-') === 'R1-L1-R4', G._injRecentSites(cur,3).join('-'));
-      check('  …and another compound\'s sites never appear',
-        G._injRecentSites({id:'x', date:'2026-08-29', compound_id:'tren_e', tier:'enhanced'},3).length === 0);
+        G._injRecentSites(cur,3).join('-') === 'R4-L1-R1', G._injRecentSites(cur,3).join('-'));
+      G._injectionsCache['2026-08-22'][0].logged = true;
+      // Two on one day: the moment each was ticked decides the order.
+      G._injectionsCache['2026-08-22'].push(mk('c2','2026-08-22','r_glute',{logged_at:'2026-08-22T08:00:00+03:00'}));
+      G._injectionsCache['2026-08-22'][0].logged_at = '2026-08-22T19:00:00+03:00';
+      check('  …and two on one day are ordered by when each was taken',
+        G._injRecentSites(cur,3).join('-') === 'R1-R3s-L3s', G._injRecentSites(cur,3).join('-'));
+      G._injectionsCache['2026-08-22'].pop();
+
+      // The list does not start over when the oil changes: the record behind the report
+      // was enanthate until the 27th, then another ester on the 28th and 29th, and the
+      // name carried two sites with the 27th's missing.
+      G._injSiteHist = [mk('e1','2026-11-26','r_glute'), mk('e2','2026-11-27','l_delt')];
+      G._injectionsCache = {
+        '2026-11-26':[mk('m1','2026-11-26','r_glute',{compound_id:'mast_e', tier:'enhanced'})],
+        '2026-11-28':[mk('n1','2026-11-28','l_glute',{compound_id:'nebido'})],
+        '2026-11-29':[mk('n2','2026-11-29','r_glute',{compound_id:'nebido'})],
+        '2026-11-30':[mk('n3','2026-11-30','r_glute',{compound_id:'nebido', logged:false})]};
+      const neb = {id:'n3', date:'2026-11-30', compound_id:'nebido', tier:'trt', logged:false, site:'r_glute'};
+      check('after a change of oil the name still carries three sites, the latest last',
+        G._injRecentSites(neb,3).join('-') === 'L1-L3s-R3s', G._injRecentSites(neb,3).join('-'));
+      check('  …and the row\'s own untaken site is never one of them',
+        G._injRecentSites(neb,3).length === 3 && G._injRecentSites(neb,3).slice(-1)[0] === 'R3s');
+      check('  …two oils given in one injection (same day, same site) show once',
+        G._injRecentSites(neb,4).join('-') === 'R3s-L1-L3s-R3s', G._injRecentSites(neb,4).join('-'));
+      check('  …and a past day shows what came before that day, never after',
+        G._injRecentSites({id:'n1', date:'2026-11-28', compound_id:'nebido', tier:'trt', logged:true},3).join('-') === 'R3s-L1',
+        G._injRecentSites({id:'n1', date:'2026-11-28', compound_id:'nebido', tier:'trt', logged:true},3).join('-'));
+      check('What\'s new says the order changed',
+        (G.WHATS_NEW || []).some(w => /sites in order/i.test(w.title) && /most recent injection last/.test(w.text))
+        && !(G.WHATS_NEW || []).some(w => /sites, newest first/.test(w.text)));
       check('a peptide gets no sites on its name',
         G._todayRowName({id:'p', compound_id:'retatrutide', compound_name:'Retatrutide', tier:'peptide', date:'2026-08-29'}) === 'Retatrutide');
       G._injSiteHist = _hs.h; G._injectionsCache = _hs.c;

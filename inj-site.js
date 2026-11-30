@@ -108,19 +108,26 @@ function _injSiteApplies(dose){
 // check yesterdays site, actually add the last 3 sites used to the oil name (same
 // color) Like "Big Earn L1-R1-L3s"".
 //
-// Most recent first, for this compound (canonical id, so an ester stored under two
-// tiers is one compound), from TAKEN doses with a site, never this row itself and
-// never a later day — on a past day the label says what came before THAT dose.
+// OLDEST FIRST, NEWEST LAST (Henrik, 2026-11-30: "the last entry must the last in the
+// list, niw it is wrong and I almost injected two days in a riw in the same muscle").
+// The label read newest first until then, and a list of days is read left to right as
+// time: "R3s-L3s" was taken to mean L3s was yesterday's. Never turn it round again.
 //
-// Today's cache only reaches 14 days back, which a weekly oil fills with two sites at
-// most, so the label also reads its own window of the record: one GET per session,
-// read-only, merged under the cache so a site tapped a moment ago counts at once.
-// The history read lives with Today's other injection reads (_injLoadSiteHistory in
-// tab-today.js); the picker itself never fetches.
+// ACROSS EVERY OIL, NOT PER COMPOUND. The muscle does not care which oil went into it.
+// Per compound, the list started empty again on the day the oil changed: the same
+// report came two days after a switch of ester, with two sites on the name and the
+// site of the day before the switch gone from it. So: the last sites of any TAKEN
+// dose with a site, never this row itself and never a later day — on a past day the
+// label says what came before THAT dose. Two oils drawn into one syringe are logged as
+// two rows on one day with one site; that is one injection and shows once.
+//
+// Today's cache only reaches 14 days back, so the label also reads its own window of
+// the record: one GET per session, read-only, merged under the cache so a site tapped a
+// moment ago counts at once. The history read lives with Today's other injection reads
+// (_injLoadSiteHistory in tab-today.js); the picker itself never fetches.
 function _injRecentSites(dose,n){
   if(!_injSiteApplies(dose)) return [];
-  var canon=function(id){ return (typeof _tcCanonCompId==='function')?_tcCanonCompId(id):id; };
-  var cid=canon(dose.compound_id), byId={};
+  var byId={};
   ((typeof _injSiteHist!=='undefined'&&_injSiteHist)||[]).forEach(function(e){ if(e&&e.id) byId[e.id]=e; });
   // The cache is the fresher copy of any row both hold.
   if(typeof _injectionsCache!=='undefined'&&_injectionsCache)
@@ -128,16 +135,23 @@ function _injRecentSites(dose,n){
       (_injectionsCache[dk]||[]).forEach(function(e){ if(e&&e.id) byId[e.id]=e; });
     });
   var rows=Object.keys(byId).map(function(k){ return byId[k]; }).filter(function(e){
-    return e.logged&&e.id!==dose.id&&_injSiteLabel(e.site)&&canon(e.compound_id)===cid
+    return e.logged&&e.id!==dose.id&&_injSiteLabel(e.site)
       &&(!dose.date||String(e.date||'')<=String(dose.date));
   });
+  // Chronological: by day, then by the moment it was ticked.
   rows.sort(function(a,b){
     var da=String(a.date||''), db=String(b.date||'');
-    if(da!==db) return da<db?1:-1;
+    if(da!==db) return da<db?-1:1;
     var ta=String(a.logged_at||''), tb=String(b.logged_at||'');
-    return ta===tb?0:(ta<tb?1:-1);
+    return ta===tb?0:(ta<tb?-1:1);
   });
-  return rows.slice(0,n||3).map(function(e){ return _injSiteLabel(e.site); });
+  var seen={}, out=[];
+  rows.forEach(function(e){
+    var lab=_injSiteLabel(e.site), k=String(e.date||'')+'|'+lab;
+    if(seen[k]) return;
+    seen[k]=1; out.push(lab);
+  });
+  return out.slice(-(n||3));
 }
 
 
