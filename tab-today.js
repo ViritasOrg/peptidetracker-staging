@@ -63,8 +63,8 @@ async function _injLoadSiteHistory(){
   }catch(e){ if(typeof _logErr==='function')_logErr('injSiteHist',e); _injSiteHistState='error'; }
 }
 // The row's name, plus the last three sites for an oil ("Big Earn L1-R1-L3s"), in the
-// same element so it keeps the compound's colour (Henrik, 2026-11-12). See
-// _injRecentSites in inj-site.js.
+// same element so it keeps the compound's colour (Henrik, 2026-11-12). Oldest first,
+// the most recent injection LAST (Henrik, 2026-11-30). See _injRecentSites in inj-site.js.
 function _todayRowName(dose){
   var n=_tdName(dose.compound_name,dose.compound_id);
   var s=(typeof _injRecentSites==='function')?_injRecentSites(dose,3):[];
