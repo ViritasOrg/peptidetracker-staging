@@ -12906,6 +12906,85 @@ if (typeof G._tcFreeTSeries === 'function') {
   G._tcp = _t3p0; G._tcBwEntries = _t3Bw0; G._tcGhStack = _t3Gh0;
 }
 
+// ── ESTRADIOL (E2) PREDICTION ────────────────────────────────────────────────
+// Predicts E2 off the SAME modelled total-T curve. Scale is personal (from a paired
+// T/E2 draw), never hardcoded; a sub-anchor AI dose and a missing paired draw both
+// produce a BAND, not a false point. Mirrors backend estradiolModel.
+if (typeof G._tcE2Series === 'function' && typeof G._tcFreeTSeries === 'function') {
+  var _e2p0 = G._tcp, _e2bw0 = G._tcBwEntries, _e2gh0 = G._tcGhStack, _e2m0 = G._tcE2Model;
+  G._tcGhStack = [];
+  // A representative served model (same shape as /systemic-interactions.estradiolModel).
+  G._tcE2Model = {
+    conversion: { model:'michaelis_menten', km_nmol_l:1.83, vmax_source:'personal', band_frac:0.35,
+                  cite:['lakshman-2010-aromatization'] },
+    aromatising_adds_e2: true,
+    non_aromatising_note: 'DHT-derived compounds add no E2.',
+    aromatase_inhibitor: { anchor_dose_mg_per_day:1.0, anchor_e2_reduction_frac:0.80,
+                           anchor_compound:'anastrozole', has_subanchor_dose_response:false,
+                           below_anchor_behaviour:'band' }
+  };
+  // A testosterone protocol that builds a real curve.
+  var _e2Log = [];
+  for (var _ei=0; _ei<12; _ei++){ var _ed=new Date(new Date('2026-06-24').getTime()+_ei*3.5*86400000);
+    _e2Log.push({compId:'testoviron',doseMg:'62.5',date:_ed.toISOString().slice(0,10)}); }
+  G._tcp = {measuredFT:'', currentDoseMgWk:'', totalT:'43.3', shbg:'39', birthYear:'1985', manualLog:_e2Log};
+
+  // 1) No paired T/E2 draw → NO number, a band flag, and a prompt. Scale cannot be invented.
+  G._tcBwEntries = [{date:'2026-06-24', total_t:43.3, shbg:39}];   // total T but NO estradiol
+  var _e2a = G._tcFreeTSeries(_e2Log.slice(), {}).e2;
+  check('E2: served and built off the same series', !!_e2a && _e2a.unit === 'pmol/L');
+  check('E2: no paired T/E2 draw → uncalibrated (no fabricated scale)', _e2a.calibrated === false && _e2a.vmax == null);
+  check('E2: uncalibrated note prompts for a paired draw', /both total/i.test(_e2a.note));
+
+  // 2) One paired draw fixes Vmax; E2 is a saturable function of modelled total T.
+  G._tcBwEntries = [{date:'2026-09-15', total_t:43.3, shbg:39, estradiol:240}];
+  var _e2S = G._tcFreeTSeries(_e2Log.slice(), {});
+  var _e2b = _e2S.e2;
+  check('E2: a paired draw calibrates the scale', _e2b.calibrated === true && _e2b.vmax > 0);
+  // Vmax solved exactly as E2*(Km+TT)/TT from the draw.
+  var _vmExp = 240 * (1.83 + 43.3) / 43.3;
+  check('E2: Vmax is solved from the draw, not hardcoded', Math.abs(_e2b.vmax - _vmExp) < 1e-6);
+  // Saturable: E2 never exceeds Vmax, and rises with total T.
+  var _e2mid = Math.floor(_e2b.mid.length/2);
+  check('E2: prediction is positive and below Vmax (saturable)', _e2b.mid[_e2mid] > 0 && _e2b.mid[_e2mid] < _e2b.vmax);
+
+  // 3) AI below the 1 mg/day anchor → a BAND (no central line), bounded by 0% and ~80%.
+  var _e2Log2 = _e2Log.slice();
+  // ~0.5 mg/day over the window: 0.25 mg twice weekly, last 14 days.
+  for (var _ai=0; _ai<4; _ai++){ var _ad=new Date(Date.now()-_ai*3.5*86400000);
+    _e2Log2.push({compId:'anastrozole',doseMg:'0.25',date:_ad.toISOString().slice(0,10)}); }
+  G._tcBwEntries = [{date:'2026-09-15', total_t:43.3, shbg:39, estradiol:240}];
+  var _e2c = G._tcFreeTSeries(_e2Log2.slice().sort(function(a,b){return a.date<b.date?-1:1;}), {}).e2;
+  check('E2: a sub-anchor AI dose is detected', _e2c.aiMgPerDay > 0 && _e2c.aiMgPerDay < 1);
+  check('E2: sub-anchor AI → band, no false point estimate', _e2c.aiBand === true && _e2c.mid[_e2mid] == null);
+  check('E2: AI band lower bound is below the no-AI prediction', _e2c.lo[_e2mid] < _e2b.hi[_e2mid]);
+  check('E2: AI band note cites the single sourced 1 mg/day dose', /1 mg\/day|anastrozole/i.test(_e2c.note));
+
+  // 4) AI at/above the anchor applies the sourced reduction as a point.
+  var _e2Log3 = _e2Log.slice();
+  for (var _aj=0; _aj<14; _aj++){ var _aj2=new Date(Date.now()-_aj*86400000);
+    _e2Log3.push({compId:'anastrozole',doseMg:'1',date:_aj2.toISOString().slice(0,10)}); }
+  var _e2d = G._tcFreeTSeries(_e2Log3.slice().sort(function(a,b){return a.date<b.date?-1:1;}), {}).e2;
+  check('E2: AI at the anchor dose gives a point (~80% reduction), not a band',
+    _e2d.aiBand === false && _e2d.mid[_e2mid] != null && _e2d.mid[_e2mid] < _e2b.mid[_e2mid] * 0.5);
+
+  // The card never shows a number with no source.
+  if (typeof G._tcCurveLog === 'function' && typeof G._tcE2CardHtml === 'function') {
+    var _cl0 = G._tcCurveLog;
+    G._tcCurveLog = function(){ return _e2Log.slice(); };
+    G._tcBwEntries = [{date:'2026-06-24', total_t:43.3, shbg:39}];   // no estradiol
+    var _card = G._tcE2CardHtml();
+    check('E2 card: with no paired draw shows the prompt, not a figure',
+      /Add a blood test/.test(_card) && !/steady state/.test(_card));
+    G._tcBwEntries = [{date:'2026-09-15', total_t:43.3, shbg:39, estradiol:240}];
+    var _card2 = G._tcE2CardHtml();
+    check('E2 card: with a paired draw shows a predicted value', /predicted at steady state|band/.test(_card2));
+    G._tcCurveLog = _cl0;
+  }
+
+  G._tcp = _e2p0; G._tcBwEntries = _e2bw0; G._tcGhStack = _e2gh0; G._tcE2Model = _e2m0;
+}
+
 // SHBG suppression now runs WITHOUT bloodwork (population baselines): GH/Boron move the
 // curve for people who don't test, and for partial/mid-cycle tests.
 if (typeof G._tcFreeTSeries === 'function') {

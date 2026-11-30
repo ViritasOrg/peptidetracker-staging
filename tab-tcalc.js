@@ -56,6 +56,7 @@ var _tcFtBaseline = null;      // age→free-T population baseline (pmol/L) from
 var _tcShbgBaseline = null;    // age→SHBG population baseline (nmol/L) from /systemic-interactions
 var _tcDoseResponse = null;    // measured TE dose→nadir total T, from /systemic-interactions
 var _tcShbgBodyFat = null;     // body-fat→SHBG adjustment params from /systemic-interactions
+var _tcE2Model = null;         // estradiol model (MM conversion + AI figure) from /systemic-interactions
 // Frontend fallback for the BF→SHBG adjustment so the personalisation still runs
 // offline; the backend value overrides this when reachable. Adiposity lowers SHBG.
 var _TC_SHBG_BF_FALLBACK = {ref_pct:{male:18,female:27},per_pct_k:{male:0.020,female:0.016},min_factor:0.60,max_factor:1.50};
@@ -228,6 +229,7 @@ function _tcLoadProfile() {
       // apps quoting different figures for one study is the exact thing the
       // one-number-one-source rule exists to stop.
       if (d.testosteroneDoseResponse) _tcDoseResponse = d.testosteroneDoseResponse;
+      if (d.estradiolModel) _tcE2Model = d.estradiolModel;
       _tcComputeGhStack();
       buildTCalc();
     })
@@ -2374,6 +2376,210 @@ function _tcDefaultFT(birthYear) {
   return b.bands[b.bands.length - 1].value;
 }
 
+// ── ESTRADIOL (E2) PREDICTION ────────────────────────────────────────────────
+// Predicts serum E2 from the SAME modelled total-T curve the free-T model uses, so
+// there is one pharmacology and the two never disagree. The shape is sourced
+// (Lakshman 2010, in-vivo aromatase Km 1.83 nM, saturable Michaelis-Menten); the
+// SCALE (Vmax) is solved from the user's own paired total-T + E2 draw and is NEVER
+// hardcoded. With no paired draw, a band is returned instead of a line. An aromatase
+// inhibitor applies the ONE sourced figure (anastrozole 1 mg/day → ~80% E2 drop); a
+// smaller dose returns a band bounded by 0% and that figure, never a false point —
+// matching the backend estradiolModel (docs/enhanced-bodybuilding/24-estradiol-model.md).
+//
+//   ttAtFn(t) : modelled TOTAL testosterone (nmol/L) at day t
+//   bwEntries : bloodwork rows (for the paired T/E2 draw that fixes Vmax)
+//   aiMgPerDay: average aromatase-inhibitor dose over the window, mg/day (0 if none)
+// Returns null when the model has not loaded; otherwise an object the chart renders.
+function _tcE2Series(ttAtFn, totalDays, bwEntries, aiMgPerDay) {
+  var M = _tcE2Model;
+  if (!M || !M.conversion) return null;               // model not loaded yet
+  var km = M.conversion.km_nmol_l;                    // sourced curvature, nmol/L
+  var band = M.conversion.band_frac || 0.35;
+
+  // Vmax from the NEWEST row carrying BOTH total T and estradiol (same row — never
+  // a date from one row and a value from another, the calibration bug the free-T
+  // model already guards). A future-dated row is not a measurement yet.
+  var todayStr = (function(){ var d=new Date(); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); })();
+  var vmax = null, calDraw = null;
+  var rows = Array.isArray(bwEntries) ? bwEntries : [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i] || {};
+    var tt = parseDec(r.total_t), e2 = parseDec((r.estradiol != null) ? r.estradiol : (r.markers && r.markers.estradiol && r.markers.estradiol.value));
+    if (tt > 0 && e2 > 0 && r.date && r.date <= todayStr) {
+      if (!calDraw || r.date > calDraw.date) {        // newest usable paired draw wins
+        calDraw = { date: r.date, tt: tt, e2: e2 };
+      }
+    }
+  }
+  if (calDraw) vmax = calDraw.e2 * (km + calDraw.tt) / calDraw.tt;   // personal scale
+
+  var n = totalDays + 1;
+  // mid is a plain Array (not Float64Array) because a Float64Array coerces null→0, and
+  // "no central line" (a sub-anchor AI band) must stay null, not read as 0 pmol/L.
+  var mid = new Array(n), lo = new Float64Array(n), hi = new Float64Array(n);
+  // AI multiplier: 1 = no AI. A measured dose ≥ the anchor applies the full sourced
+  // reduction; below the anchor we DON'T pick a point — hi = no effect, lo = full
+  // reduction, so the chart shows a band until the user's own before/after draws pin it.
+  var ai = M.aromatase_inhibitor || {};
+  var anchorMgd = ai.anchor_dose_mg_per_day || 1;
+  var fullDrop = ai.anchor_e2_reduction_frac || 0.80;     // fraction removed at anchor
+  var aiMid = 1, aiLo = 1, aiHi = 1, aiBand = false;
+  if (aiMgPerDay > 0) {
+    if (aiMgPerDay >= anchorMgd) {
+      aiMid = aiLo = aiHi = (1 - fullDrop);               // at/above anchor: sourced point
+    } else {
+      aiBand = true;                                       // below anchor: BAND, no point
+      aiHi = 1;                                            // upper: no effect assumed
+      aiLo = (1 - fullDrop);                               // lower: full anchor reduction
+      aiMid = null;                                        // deliberately no central line
+    }
+  }
+
+  for (var t = 0; t < n; t++) {
+    var TT = ttAtFn(t); if (!(TT > 0)) TT = 0;
+    var conv = vmax ? (vmax * TT / (km + TT)) : 0;         // Michaelis-Menten
+    if (vmax) {
+      // Uncalibrated conversion band collapses to zero at the draw and is ±band_frac
+      // elsewhere; with a single paired draw we apply the flat band (one point can't
+      // fit a slope). AI band multiplies on top.
+      var cLo = conv * (1 - band), cHi = conv * (1 + band);
+      hi[t]  = cHi * aiHi;
+      lo[t]  = Math.max(0, cLo * aiLo);
+      mid[t] = (aiMid == null) ? null : conv * aiMid;
+    } else {
+      mid[t] = null; lo[t] = 0; hi[t] = 0;                 // no scale → no numbers
+    }
+  }
+  return {
+    unit: 'pmol/L',
+    calibrated: !!vmax,
+    calDraw: calDraw,
+    mid: mid, lo: lo, hi: hi,
+    aiBand: aiBand, aiMgPerDay: aiMgPerDay || 0, aiReductionAtAnchor: fullDrop,
+    km: km, vmax: vmax,
+    note: !vmax
+      ? 'Add a blood test with BOTH total testosterone and estradiol on the same draw to predict your E2.'
+      : (aiBand
+          ? 'E2 shown as a band: your aromatase-inhibitor dose is below the only sourced dose (1 mg/day anastrozole), so the drop is bounded by 0% and ~' + Math.round(fullDrop*100) + '%. Two draws with the AI running will pin your response.'
+          : 'Scaled to your ' + calDraw.date + ' draw (TT ' + calDraw.tt + ', E2 ' + calDraw.e2 + '). Saturable curve, aromatase Km 1.83 nM (Lakshman 2010).')
+  };
+}
+
+// Average aromatase-inhibitor dose (mg/day) over the last `windowDays` of the log.
+// AIs are in the merged history as their own rows (compId anastrozole/exemestane);
+// this reads them the same way the testosterone model reads injections — the log is
+// the true record. Returns 0 when none.
+function _tcAiMgPerDay(sorted, windowDays) {
+  if (!Array.isArray(sorted) || !sorted.length) return 0;
+  windowDays = windowDays || 14;
+  var cutoffMs = Date.now() - windowDays * 86400000;
+  var totMg = 0;
+  sorted.forEach(function(e){
+    var cid = _tcCanonCompId(e.compId);
+    if (cid !== 'anastrozole' && cid !== 'exemestane') return;
+    var ms = new Date(e.date + 'T12:00:00').getTime();
+    if (!isFinite(ms) || ms < cutoffMs || ms > Date.now()) return;
+    var mg = parseDec(e.doseMg); if (mg > 0) totMg += mg;
+  });
+  return totMg > 0 ? totMg / windowDays : 0;
+}
+
+// Builds the Estradiol prediction card HTML. Reads the E2 series off the SAME
+// _tcFreeTSeries the chart uses (no second model), reports the steady-state value
+// (or band), and always says what it is calibrated on and what would sharpen it.
+// Never shows a number with no source: with no paired T/E2 draw it shows the band
+// prompt, not a figure.
+function _tcE2CardHtml() {
+  var log = (typeof _tcCurveLog === 'function') ? _tcCurveLog() : [];
+  var hdr = '<div class="card" style="margin-top:12px"><div style="padding:14px 16px">'
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">'
+    + '<div class="card-dot" style="background:#e879c9"></div>'
+    + '<div class="card-title">ESTRADIOL (E2)</div></div>';
+  // Model not loaded or nothing to model yet.
+  if (!_tcE2Model) {
+    return hdr + '<div style="font-size:13px;color:var(--muted2);line-height:1.5">Loading the estradiol model…</div></div></div>';
+  }
+  if (!log || !log.length) {
+    return hdr + '<div style="font-size:13px;color:var(--muted2);line-height:1.5">Log or plan a testosterone protocol to predict your estradiol.</div></div></div>';
+  }
+  var sorted = log.slice().sort(function(a,b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  var S = _tcFreeTSeries(sorted);
+  var e2 = S && S.e2;
+  if (!e2) {
+    return hdr + '<div style="font-size:13px;color:var(--muted2);line-height:1.5">Loading the estradiol model…</div></div></div>';
+  }
+  // Steady-state window: second half of the dosing period (to the last injection),
+  // the SAME window the free-T steady-state read uses — never the washout tail.
+  var _ssEnd = (S.logDays > 0) ? Math.min(S.logDays, S.totalDays) : S.totalDays;
+  var _ssFrom = Math.floor(_ssEnd / 2);
+  function _ssAvg(arr) {
+    if (!arr) return null;
+    var sum = 0, k = 0;
+    for (var i = _ssFrom; i <= _ssEnd; i++) { var v = arr[i]; if (v != null && isFinite(v)) { sum += v; k++; } }
+    return k ? sum / k : null;
+  }
+  var mid = _ssAvg(e2.mid), lo = _ssAvg(e2.lo), hi = _ssAvg(e2.hi);
+  var mRange = (_tcE2Model.conversion && _tcE2Model.conversion) ? null : null;
+  var html = hdr;
+
+  if (!e2.calibrated) {
+    // No paired draw → no number, a prompt. Honest about why.
+    html += '<div style="font-size:13px;color:var(--muted2);line-height:1.55;margin-bottom:10px">'
+      + 'Your estradiol can be predicted from this protocol once you have a blood test carrying '
+      + '<b>both total testosterone and estradiol on the same draw</b>. That one pair sets the scale; '
+      + 'the shape is the published saturable conversion (aromatase K<sub>m</sub> 1.83 nM, Lakshman 2010).'
+      + '</div>'
+      + '<div style="display:flex;justify-content:flex-end">'
+      + '<button onclick="switchTab(\'labs\',document.getElementById(\'tab-btn-labs\'))" style="background:var(--accent);color:#000;border:none;border-radius:8px;padding:8px 18px;font-size:13px;font-weight:700;cursor:pointer">Add a blood test</button>'
+      + '</div>';
+    return html + '</div></div>';
+  }
+
+  // Headline value or band.
+  var unit = ' pmol/L';
+  if (e2.aiBand || mid == null) {
+    var bl = (lo != null) ? Math.round(lo) : 0, bh = (hi != null) ? Math.round(hi) : 0;
+    html += '<div style="display:flex;align-items:baseline;gap:8px;margin-bottom:2px">'
+      + '<span style="font-size:26px;font-weight:800;color:#e879c9">' + bl + '–' + bh + '</span>'
+      + '<span style="font-size:14px;color:var(--muted)">' + unit.trim() + ' (band)</span></div>';
+  } else {
+    html += '<div style="display:flex;align-items:baseline;gap:8px;margin-bottom:2px">'
+      + '<span style="font-size:26px;font-weight:800;color:#e879c9">' + Math.round(mid) + '</span>'
+      + '<span style="font-size:14px;color:var(--muted)">' + unit.trim() + ' predicted at steady state</span></div>';
+    if (lo != null && hi != null) {
+      html += '<div style="font-size:12px;color:var(--muted2);margin-bottom:6px">Range ' + Math.round(lo) + '–' + Math.round(hi) + unit + '</div>';
+    }
+  }
+  // Male reference context, only if the markers catalogue is loaded (no hardcoded band).
+  var ref = (typeof _tcE2RefBand === 'function') ? _tcE2RefBand() : null;
+  if (ref) {
+    html += '<div style="font-size:12px;color:var(--muted2);margin-bottom:8px">Untreated male range ' + ref.low + '–' + ref.high + ' pmol/L — a supraphysiological testosterone dose is expected to sit above it.</div>';
+  }
+  // AI line.
+  if (e2.aiMgPerDay > 0) {
+    html += '<div style="font-size:12px;color:var(--muted2);margin-bottom:8px">Aromatase inhibitor logged: ~' + (Math.round(e2.aiMgPerDay*100)/100) + ' mg/day.</div>';
+  }
+  html += '<div style="font-size:12px;color:var(--muted2);line-height:1.55;border-top:1px solid var(--border);padding-top:8px">' + _esc(e2.note) + '</div>';
+  return html + '</div></div>';
+}
+
+// Male estradiol reference band from the loaded lab-markers catalogue (Labs tab),
+// so the E2 card reads the same range the Labs tab shows and nothing is hardcoded.
+// Returns null until the catalogue has loaded.
+function _tcE2RefBand() {
+  try {
+    var m = (typeof _labMarkers !== 'undefined' && _labMarkers) ? _labMarkers : null;
+    var list = m && (m.markers || m);
+    if (!Array.isArray(list)) return null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].key === 'estradiol' && list[i].ranges && list[i].ranges.male) {
+        return { low: list[i].ranges.male.low, high: list[i].ranges.male.high };
+      }
+    }
+  } catch (_e) {}
+  return null;
+}
+
 // Pure free-T model extracted from _tcDrawManualChart so BOTH the T-Calc chart
 // and the Blood Levels tab compute free T from the SAME code (no divergence).
 // sorted: injection log sorted ascending by date. hooks: optional {calFT,shbg,start}
@@ -2980,7 +3186,13 @@ function _tcFreeTSeries(sorted, hooks) {
   // pre-cycle baseline anchor this must equal the measured baseline, i.e. the curve
   // starts at the baseline and rises — not below it.
   if (hooks.start) hooks.start(total[0] * (calFT_arr ? calFT_arr[0] : scale));
+  // Estradiol prediction off the SAME modelled total-T curve (_ttAt). One pharmacology,
+  // never a second model. Null until /systemic-interactions → estradiolModel has loaded.
+  var _e2 = (typeof _tcE2Series === 'function')
+    ? _tcE2Series(_ttAt, totalDays, _tcBwEntries, _tcAiMgPerDay(sorted, 14))
+    : null;
   return { firstDate: firstDate, totalDays: totalDays, logDays: _logDays, total: total, calFT: calFT, scale: scale,
+           e2: _e2,
            totalLo: totalLo, totalHi: totalHi, hasPkBand: hasPkBand,
            calFTPkLo: _calFTPkLo, calFTPkHi: _calFTPkHi,
            calFT_arr: calFT_arr, calFTlo: _calFTlo, calFThi: _calFThi, unitLabel: unitLabel,
@@ -6687,6 +6899,9 @@ function buildTCalc() {
     html += '</div>'; // close padding
   }
   html += '</div>'; // close card
+
+  // ── Estradiol (E2) prediction ────────────────────────
+  html += _tcE2CardHtml();
 
   // ── Debug dump ──────────────────────────────────────────────────────────────
   {
