@@ -261,5 +261,39 @@ console.log('\n── Push to Prod: the promoted tests read only what prod has �
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
+// Version Bump: GitHub refuses auto-merge on a PR that is already mergeable ("clean status",
+// main with no required check); the step then merges the bump PR itself instead of failing.
+console.log('\n── Version Bump: a bump PR that is mergeable at once still merges ─');
+{
+  const vb = fs.readFileSync(path.join(root, '.github/workflows/version-bump.yml'), 'utf8').split('\n');
+  const at = vb.findIndex(l => l.trim() === '- name: Open PR and enable auto-merge');
+  let r = at + 1; while (r < vb.length && !/^\s+run: \|\s*$/.test(vb[r])) r++;
+  const body = []; for (let i = r + 1; i < vb.length && !/^\s{6}- name: /.test(vb[i]); i++) body.push(vb[i].startsWith('          ') ? vb[i].slice(10) : '');
+  const script = body.join('\n');
+  const runVb = (autoErr) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bump-wf-')); const bin = path.join(dir, 'bin'); fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/bash
+echo "$*" >> "${dir}/gh.log"
+case "$1 $2" in
+  "pr create") echo https://github.com/x/y/pull/9 ;;
+  "pr merge") if [ "$3" = "--auto" ] && [ -n "$AUTO_ERR" ]; then echo "$AUTO_ERR" >&2; exit 1; fi ;;
+esac
+exit 0
+`, { mode: 0o755 });
+    const res = cp.spawnSync('bash', ['-e', '-c', script], { env: Object.assign({}, process.env, { PATH: bin + ':' + process.env.PATH, AUTO_ERR: autoErr, NEW: '1.2', BRANCH: 'version-bump/v1.2' }), encoding: 'utf8' });
+    const log = (() => { try { return fs.readFileSync(path.join(dir, 'gh.log'), 'utf8'); } catch (e) { return ''; } })();
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { code: res.status, log };
+  };
+  const ok = runVb('');
+  check('auto-merge accepted: the step passes and merges nothing itself', ok.code === 0 && !/pr merge --squash/.test(ok.log), ok.log);
+  const clean = runVb('GraphQL: Pull request Pull request is in clean status (enablePullRequestAutoMerge)');
+  check('auto-merge refused for clean status: the step merges the bump PR itself', clean.code === 0 && /pr merge --squash --delete-branch https:\/\/github\.com\/x\/y\/pull\/9/.test(clean.log), clean.log);
+  const unprot = runVb('GraphQL: Pull request Protected branch rules not configured for this branch (enablePullRequestAutoMerge)');
+  check('auto-merge refused because main has no branch rules: the step merges the bump PR itself', unprot.code === 0 && /pr merge --squash --delete-branch https:\/\/github\.com\/x\/y\/pull\/9/.test(unprot.log), unprot.log);
+  const other = runVb('GraphQL: Resource not accessible by integration');
+  check('any other auto-merge error still fails the step', other.code !== 0 && !/pr merge --squash/.test(other.log), other.log);
+}
+
 console.log('\n' + passes + ' passed, ' + fails + ' failed');
 process.exit(fails ? 1 : 0);
