@@ -69,11 +69,12 @@ jobs:
           # actually clears them; the flag is kept for the case where the PR is
           # mergeable immediately.
           # With no required check on main, the PR is mergeable at once and GitHub refuses
-          # auto-merge ("Pull request is in clean status"): merge it now instead of failing
-          # the run and leaving the bump PR open (workout-staging, 2026-11-27 to 2026-12-03).
+          # auto-merge ("Pull request is in clean status", or "Protected branch rules not
+          # configured for this branch"): merge it now instead of failing the run and
+          # leaving the bump PR open (workout-staging, 2026-11-27 to 2026-12-03).
           if ! out=$(gh pr merge --auto --squash --delete-branch "$PR_URL" 2>&1); then
             echo "$out"
-            if echo "$out" | grep -q "clean status"; then
+            if echo "$out" | grep -qE "clean status|Protected branch rules not configured"; then
               gh pr merge --squash --delete-branch "$PR_URL"
             else
               exit 1

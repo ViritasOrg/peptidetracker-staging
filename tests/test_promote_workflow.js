@@ -289,6 +289,8 @@ exit 0
   check('auto-merge accepted: the step passes and merges nothing itself', ok.code === 0 && !/pr merge --squash/.test(ok.log), ok.log);
   const clean = runVb('GraphQL: Pull request Pull request is in clean status (enablePullRequestAutoMerge)');
   check('auto-merge refused for clean status: the step merges the bump PR itself', clean.code === 0 && /pr merge --squash --delete-branch https:\/\/github\.com\/x\/y\/pull\/9/.test(clean.log), clean.log);
+  const unprot = runVb('GraphQL: Pull request Protected branch rules not configured for this branch (enablePullRequestAutoMerge)');
+  check('auto-merge refused because main has no branch rules: the step merges the bump PR itself', unprot.code === 0 && /pr merge --squash --delete-branch https:\/\/github\.com\/x\/y\/pull\/9/.test(unprot.log), unprot.log);
   const other = runVb('GraphQL: Resource not accessible by integration');
   check('any other auto-merge error still fails the step', other.code !== 0 && !/pr merge --squash/.test(other.log), other.log);
 }
