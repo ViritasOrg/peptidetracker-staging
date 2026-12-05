@@ -13014,6 +13014,37 @@ if (typeof G._tcE2Series === 'function' && typeof G._tcFreeTSeries === 'function
     G._tcCurveLog = _cl0;
   }
 
+  // 5) Two paired draws that SATURATE (E2:T falls as T rises) → a personal Km fit.
+  //    Vmax=600, Km=2 synthetic pair: T40→571, T80→585.
+  G._tcBwEntries = [
+    {date:'2026-08-01', total_t:40, shbg:39, estradiol:571.4},
+    {date:'2026-10-01', total_t:80, shbg:39, estradiol:585.4}
+  ];
+  var _e2fit = G._tcFreeTSeries(_e2Log.slice(), {}).e2;
+  check('E2: two saturating draws fit a personal Km', _e2fit.kmFitted != null && _e2fit.fitN === 2);
+  check('E2: fitted Km is physical (positive) and near the synthetic 2 nM',
+    _e2fit.kmFitted > 0 && Math.abs(_e2fit.kmFitted - 2) < 0.6);
+  check('E2: fitted note names the personal curve', /[Pp]ersonal curve fitted/.test(_e2fit.note));
+
+  // 6) Henrik's real pair: E2:T RISES (240/43.3 → 490/64), which no saturating curve fits.
+  //    The fit must be rejected (negative Km) and fall back to the newest draw + sourced Km.
+  G._tcBwEntries = [
+    {date:'2026-09-15', total_t:43.3, shbg:39, estradiol:240},
+    {date:'2026-11-26', total_t:64.0, shbg:39, estradiol:490}
+  ];
+  var _e2real = G._tcFreeTSeries(_e2Log.slice(), {}).e2;
+  check('E2: a non-saturating pair is rejected (no fitted Km)', _e2real.kmFitted == null && _e2real.pairCount === 2);
+  check('E2: rejected fit falls back to the newest draw scale', _e2real.calibrated === true && _e2real.calDraw.date === '2026-11-26');
+  check('E2: rejected-fit note explains E2 rose faster than T', /rose faster than T/.test(_e2real.note));
+
+  // 7) The chart draw path handles the calibrated E2 overlay without throwing (right axis).
+  if (typeof G._tcDrawManualChart === 'function') {
+    G._tcBwEntries = [{date:'2026-11-26', total_t:64.0, shbg:39, estradiol:490}];
+    var _e2drew = true;
+    try { G._tcDrawManualChart('tc-manual-chart', _e2Log.slice()); } catch (_e) { _e2drew = false; }
+    check('E2: the chart draws the overlay without error', _e2drew === true);
+  }
+
   G._tcp = _e2p0; G._tcBwEntries = _e2bw0; G._tcGhStack = _e2gh0; G._tcE2Model = _e2m0;
 }
 
