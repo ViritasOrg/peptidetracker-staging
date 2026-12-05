@@ -565,7 +565,7 @@ function _labMarkerRow(entry, entries, idx, key) {
   // warning on it is the one that most needs a sentence saying why.
   var showMeaning = m && m.meaning && (_labTier() <= 2 || flag === 'high' || flag === 'low' || flag === 'expected' || (m.safety && flag));
   var meaning = showMeaning ? '<div style="font-size:10.5px;color:var(--muted2);line-height:1.45;margin-top:5px">' + _esc(m.meaning) + '</div>' : '';
-  return '<div style="padding:10px 2px;border-bottom:1px solid var(--border)">' +
+  return '<div onclick="_labOpenMarker(\'' + _esc(key) + '\')" style="padding:10px 2px;border-bottom:1px solid var(--border);cursor:pointer">' +
     '<div style="display:flex;align-items:center;gap:8px">' +
       '<div style="font-size:13px;font-weight:600;color:var(--text)">' + _esc(label) + (m && m.safety ? ' <span style="color:var(--warning);font-size:10px">◆</span>' : '') + '</div>' +
       spark +
@@ -849,6 +849,231 @@ function _labCloseDetail(){
   if(ov)ov.remove();
 }
 
+// ── PER-MARKER TREND PAGE ─────────────────────────────────────────────────────
+// Henrik, 2026-12-05: "I want to be able to see a graph for each test, example if I click
+// free testosterone, I want a new page showing all values and trendlines and a colored
+// span showing normal range." Tapping a marker opens a full-width chart of every draw for
+// it, with a coloured normal-range band (sex-specific, from the catalogue) and a trend line.
+
+// Markers that have at least one stored value, in catalogue order, for the "by test" list.
+function _labMarkersWithData(entries) {
+  var seen = {};
+  (entries || []).forEach(function (e) { _labEntryKeys(e).forEach(function (k) { seen[k] = true; }); });
+  var order = (_labMarkers && _labMarkers.markers) ? _labMarkers.markers.map(function (m) { return m.key; }) : Object.keys(seen);
+  return order.filter(function (k) { return seen[k]; });
+}
+
+// Least-squares line through a dated series (x = days since the first draw, y = value).
+// Returns {slope, intercept, x0ms} or null when fewer than two distinct dates. Pure.
+function _labLinFit(series) {
+  if (!series || series.length < 2) return null;
+  var x0 = new Date(series[0].date + 'T12:00:00').getTime();
+  var n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  series.forEach(function (p) {
+    var x = (new Date(p.date + 'T12:00:00').getTime() - x0) / 86400000;  // days
+    var y = p.value;
+    n++; sx += x; sy += y; sxx += x * x; sxy += x * y;
+  });
+  var den = n * sxx - sx * sx;
+  if (Math.abs(den) < 1e-9) return null;          // all on one date
+  var slope = (n * sxy - sx * sy) / den;
+  var intercept = (sy - slope * sx) / n;
+  return { slope: slope, intercept: intercept, x0ms: x0 };
+}
+
+var _labMarkerKey = null;
+
+function _labOpenMarker(key) {
+  if (!_labMarkerIndex[key]) return;
+  _labMarkerKey = key;
+  var m = _labMarkerIndex[key];
+  var old = document.getElementById('lab-marker-sheet'); if (old && old.remove) old.remove();
+  var ov = document.createElement('div');
+  ov.id = 'lab-marker-sheet';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:9999;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:16px 12px 40px';
+  ov.onclick = function (e) { if (e.target === ov) _labCloseMarker(); };
+  var sex = _labSex();
+  var r = _labRangeFor(m, sex) || {};
+  var rangeTxt = (r.low != null || r.high != null)
+    ? ('Normal ' + (r.low != null ? r.low : '') + (r.low != null && r.high != null ? '–' : (r.high != null ? '≤ ' : '≥ ')) + (r.high != null ? r.high : '') + ' ' + (m.unit || ''))
+    : 'No reference range for this marker';
+  ov.innerHTML = '<div style="max-width:560px;margin:0 auto">'
+    + '<div style="display:flex;align-items:center;gap:10px;margin:6px 4px 10px">'
+      + '<div style="flex:1;font-size:16px;font-weight:800;color:var(--text)">' + _esc(m.label) + (m.safety ? ' <span style="color:var(--warning);font-size:11px">◆</span>' : '') + '</div>'
+      + '<button onclick="_labCloseMarker()" style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;font-weight:700;padding:7px 14px;cursor:pointer;font-family:inherit">Close</button>'
+    + '</div>'
+    + '<div class="card"><div style="padding:14px 14px 8px">'
+      + '<canvas id="lab-marker-chart" style="width:100%;display:block"></canvas>'
+      + '<div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;font-size:11px;color:var(--muted2)">'
+        + '<span style="display:inline-flex;align-items:center;gap:5px"><span style="width:14px;height:8px;background:var(--accent3);opacity:.22;border-radius:2px;display:inline-block"></span>Normal range</span>'
+        + '<span style="display:inline-flex;align-items:center;gap:5px"><span style="width:14px;height:2px;background:var(--accent);display:inline-block"></span>Your values</span>'
+        + '<span style="display:inline-flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px dashed var(--muted2);display:inline-block"></span>Trend</span>'
+      + '</div>'
+      + '<div style="font-size:12px;color:var(--muted);margin-top:8px">' + _esc(rangeTxt) + '</div>'
+    + '</div></div>'
+    + (m.meaning ? '<div class="card"><div style="padding:14px 16px;font-size:12.5px;color:var(--muted2);line-height:1.5">' + _esc(m.meaning) + (m.note ? '<br><br>' + _esc(m.note) : '') + '</div></div>' : '')
+    + '</div>';
+  document.body.appendChild(ov);
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(function () { _labDrawMarkerChart('lab-marker-chart', key); });
+  else _labDrawMarkerChart('lab-marker-chart', key);
+}
+
+function _labCloseMarker() {
+  _labMarkerKey = null;
+  var ov = document.getElementById('lab-marker-sheet'); if (ov && ov.remove) ov.remove();
+}
+
+// Draws the marker trend: a coloured normal-range band, each draw as a dot (coloured by
+// in/out of range), the draws joined, and a dashed least-squares trend line. Its own
+// y-scale in the marker's unit; x is time across the draws.
+function _labDrawMarkerChart(canvasId, key) {
+  var canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  var m = _labMarkerIndex[key]; if (!m) return;
+  var sex = _labSex();
+  // oldest→newest canonical points, each keeping its entry so the flag goes through
+  // _labFlagOn (the total-T-while-free-T-in-range rule), never raw _labFlag.
+  var series = (_tcBwEntries || []).map(function (e) {
+    var v = _labCanonical(e, key);
+    return (v != null && e && e.date) ? { date: e.date, value: v, entry: e } : null;
+  }).filter(Boolean).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+  var cssW = canvas.offsetWidth || 320, cssH = 210;
+  canvas.width = cssW * dpr; canvas.height = cssH * dpr;
+  canvas.style.width = cssW + 'px'; canvas.style.height = cssH + 'px';
+  var ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
+  var PAD = { top: 12, right: 14, bottom: 26, left: 44 };
+  var cW = cssW - PAD.left - PAD.right, cH = cssH - PAD.top - PAD.bottom;
+
+  if (!series.length) {
+    ctx.fillStyle = '#888'; ctx.font = '12px -apple-system,system-ui,sans-serif';
+    ctx.fillText('No values yet for this test.', PAD.left, PAD.top + 20);
+    return;
+  }
+  var r = _labRangeFor(m, sex) || {};
+  // y-range covers the data AND the reference bounds, with a 8% margin.
+  var vals = series.map(function (p) { return p.value; });
+  var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals);
+  if (r.low != null) { vmin = Math.min(vmin, r.low); vmax = Math.max(vmax, r.low); }
+  if (r.high != null) { vmin = Math.min(vmin, r.high); vmax = Math.max(vmax, r.high); }
+  if (vmin === vmax) { vmin -= 1; vmax += 1; }
+  var span = (vmax - vmin) || 1;
+  vmin -= span * 0.08; vmax += span * 0.08;
+  if (vmin < 0 && Math.min.apply(null, vals) >= 0 && (r.low == null || r.low >= 0)) vmin = 0;
+
+  // x across dates (single point sits centred).
+  var t0 = new Date(series[0].date + 'T12:00:00').getTime();
+  var t1 = new Date(series[series.length - 1].date + 'T12:00:00').getTime();
+  var tspan = (t1 - t0) || 1;
+  function xOf(ms) { return series.length === 1 ? (PAD.left + cW / 2) : (PAD.left + ((ms - t0) / tspan) * cW); }
+  function yOf(v) { return PAD.top + cH - ((v - vmin) / (vmax - vmin)) * cH; }
+
+  // Normal-range band (clamped to the plot).
+  if (r.low != null || r.high != null) {
+    var yHi = (r.high != null) ? yOf(r.high) : PAD.top;
+    var yLo = (r.low != null) ? yOf(r.low) : (PAD.top + cH);
+    yHi = Math.max(PAD.top, Math.min(PAD.top + cH, yHi));
+    yLo = Math.max(PAD.top, Math.min(PAD.top + cH, yLo));
+    ctx.fillStyle = 'rgba(52,199,89,0.16)';
+    ctx.fillRect(PAD.left, yHi, cW, Math.max(0, yLo - yHi));
+    // Edge lines of the band.
+    ctx.strokeStyle = 'rgba(52,199,89,0.5)'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+    if (r.high != null) { ctx.beginPath(); ctx.moveTo(PAD.left, yOf(r.high)); ctx.lineTo(PAD.left + cW, yOf(r.high)); ctx.stroke(); }
+    if (r.low != null)  { ctx.beginPath(); ctx.moveTo(PAD.left, yOf(r.low));  ctx.lineTo(PAD.left + cW, yOf(r.low));  ctx.stroke(); }
+    ctx.setLineDash([]);
+  }
+
+  // y-axis ticks (3) in the marker unit.
+  ctx.fillStyle = '#9aa'; ctx.font = '10px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'right';
+  for (var ti = 0; ti <= 3; ti++) {
+    var vy = vmin + (vmax - vmin) * ti / 3;
+    ctx.fillText(String(Math.round(vy * 100) / 100), PAD.left - 5, yOf(vy) + 3);
+  }
+  ctx.textAlign = 'start';
+
+  // Trend line (dashed) — least squares across the dates.
+  var fit = _labLinFit(series);
+  if (fit) {
+    var yA = fit.intercept;
+    var yB = fit.intercept + fit.slope * ((t1 - t0) / 86400000);
+    ctx.strokeStyle = 'var(--muted2)'; ctx.strokeStyle = '#8a8f98';
+    ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(xOf(t0), yOf(yA)); ctx.lineTo(xOf(t1), yOf(yB)); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // The line joining the actual draws.
+  ctx.strokeStyle = '#0a84ff'; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  series.forEach(function (p, i) {
+    var x = xOf(new Date(p.date + 'T12:00:00').getTime()), y = yOf(p.value);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Dots, coloured by in/out of range (through _labFlagOn so total-T reads 'expected'
+  // rather than high while free T is in its band).
+  series.forEach(function (p) {
+    var fl = _labFlagOn(p.entry, key, sex);
+    var col = (fl === 'high' || fl === 'low') ? (m.safety ? '#ff453a' : '#ff9f0a') : '#34c759';
+    var x = xOf(new Date(p.date + 'T12:00:00').getTime()), y = yOf(p.value);
+    ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#000'; ctx.stroke();
+  });
+
+  // x-axis date labels: first, middle-ish, last (avoid crowding).
+  ctx.fillStyle = '#9aa'; ctx.font = '9px -apple-system,system-ui,sans-serif';
+  function dlabel(iso) { var p = iso.split('-'); return p[2] + '/' + p[1]; }
+  var idxs = series.length <= 3 ? series.map(function (_, i) { return i; }) : [0, Math.floor((series.length - 1) / 2), series.length - 1];
+  idxs.forEach(function (i) {
+    var p = series[i];
+    var x = xOf(new Date(p.date + 'T12:00:00').getTime());
+    ctx.textAlign = i === 0 ? 'left' : (i === series.length - 1 ? 'right' : 'center');
+    ctx.fillText(dlabel(p.date), Math.max(PAD.left, Math.min(PAD.left + cW, x)), PAD.top + cH + 14);
+  });
+  ctx.textAlign = 'start';
+}
+
+// "By test" list: every marker you have a value for, latest value + flag + sparkline,
+// tapping it opens the per-marker trend page. This is the "click free testosterone →
+// its graph" entry point.
+function _labByTestCard(entries) {
+  var keys = _labMarkersWithData(entries);
+  if (!keys.length) return '';
+  var sex = _labSex();
+  // entries are newest-first; the most recent entry carrying each marker is its "latest".
+  var latestFor = {};
+  (entries || []).forEach(function (e) {
+    if (!e || !e.date) return;
+    _labEntryKeys(e).forEach(function (k) {
+      if (_labCanonical(e, k) != null && (!latestFor[k] || e.date > latestFor[k].date)) latestFor[k] = e;
+    });
+  });
+  var rows = keys.map(function (k) {
+    var m = _labMarkerIndex[k]; if (!m) return '';
+    var le = latestFor[k]; if (!le) return '';
+    var last = { value: _labCanonical(le, k) };
+    var fl = _labFlagOn(le, k, sex);   // through the rule, never raw _labFlag
+    var meta = _labFlagMeta(fl, m && m.safety);
+    var spark = _labSparkline(entries, k);
+    var pill = fl ? '<span style="font-size:9px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:' + meta.color + ';border:1px solid ' + meta.color + '55;border-radius:5px;padding:1px 5px;flex-shrink:0">' + _esc(meta.label) + '</span>' : '';
+    return '<div onclick="_labOpenMarker(\'' + _esc(k) + '\')" style="display:flex;align-items:center;gap:8px;padding:11px 2px;border-bottom:1px solid var(--border);cursor:pointer">'
+      + '<div style="font-size:13px;font-weight:600;color:var(--text)">' + _esc(m.label) + (m.safety ? ' <span style="color:var(--warning);font-size:10px">◆</span>' : '') + '</div>'
+      + spark
+      + '<div style="margin-left:auto;font-size:13px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums">' + (Math.round(last.value * 100) / 100) + ' <span style="font-size:10px;color:var(--muted2);font-weight:500">' + _esc(m.unit || '') + '</span></div>'
+      + pill
+      + '<span style="color:var(--muted2);font-size:14px;flex-shrink:0">›</span>'
+      + '</div>';
+  }).join('');
+  return '<div class="card"><div class="card-header">'
+    + '<div class="card-title-wrap"><div class="card-dot" style="background:var(--accent)"></div>'
+    + '<div class="card-title">BY TEST</div></div>'
+    + '<span style="font-size:11px;color:var(--muted2)">' + keys.length + '</span></div>'
+    + '<div style="padding:0 16px 2px">' + rows
+    + '<div style="font-size:10.5px;color:var(--muted2);padding:8px 0 2px;line-height:1.4">Tap a test for its full history, trend and normal range.</div>'
+    + '</div></div>';
+}
+
 var _labExpanded = {};
 function _labToggleEntry(idx) { _labExpanded[idx] = !_labExpanded[idx]; buildLabs(); }
 
@@ -869,6 +1094,7 @@ function _labRender() {
   // blank the summary the moment a draw is logged.
   var _latestDone = entries.filter(function(e){ return _labDrawStatus(e) === 'done'; })[0];
   if (_latestDone) html += _labSafetyCard(_latestDone);
+  html += _labByTestCard(entries);
   html += '<div class="card"><div class="card-header">'
     + '<div class="card-title-wrap"><div class="card-dot" style="background:var(--accent2)"></div>'
     + '<div class="card-title">ALL TESTS</div></div>'
