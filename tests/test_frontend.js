@@ -16037,6 +16037,112 @@ if (typeof G._labSetCatalogue === 'function') {
   check('tab-labs.js loaded (_labSetCatalogue present)', false, 'tab-labs.js not loaded in harness');
 }
 
+// ── GENERIC LAB-CSV IMPORT ────────────────────────────────────────────────────
+// Any user, any lab: parse a results CSV, match names via served aliases, convert
+// units to canonical. Nothing user-specific; writes go under the importer's own login.
+if (typeof G._labImportParseCsv === 'function') {
+  var _ciSaved = G._labMarkers;
+  G._labSetCatalogue({
+    version: 't',
+    panels: [],
+    markers: [
+      {key:'total_t',label:'Total Testosterone',unit:'nmol/L',ranges:{male:{low:8.6,high:29.0}},altUnits:[{unit:'ng/dL',factor:28.84}],aliases:['testosterone','testosteroni','total testosterone']},
+      {key:'free_t',label:'Free Testosterone',unit:'pmol/L',ranges:{male:{low:243,high:804}},altUnits:[{unit:'pg/mL',factor:0.288}],aliases:['free testosterone','vapaa testosteroni']},
+      {key:'estradiol',label:'Estradiol (E2)',unit:'pmol/L',ranges:{male:{low:41,high:160}},altUnits:[{unit:'pg/mL',factor:0.272}],aliases:['estradiol','estradioli','e2']},
+      {key:'tsh',label:'TSH',unit:'mIU/L',altUnits:[],aliases:['tsh','tyreotropiini','thyrotropin']},
+      {key:'hba1c',label:'HbA1c',unit:'%',altUnits:[],aliases:['hba1c','hemoglobin a1c','hemoglobiini-a1c']},
+      {key:'hdl',label:'HDL',unit:'mmol/L',altUnits:[],aliases:['hdl cholesterol','hdl','hdl-kolesteroli']},
+      {key:'tc',label:'Total Cholesterol',unit:'mmol/L',altUnits:[],aliases:['total cholesterol','cholesterol','kolesteroli']},
+      {key:'hematocrit',label:'Hematocrit',unit:'%',altUnits:[],aliases:['hematocrit','hematokriitti']},
+      {key:'hemoglobin',label:'Hemoglobin',unit:'g/L',altUnits:[{unit:'g/dL',factor:0.1}],aliases:['hemoglobin','hemoglobiini']},
+      {key:'alt',label:'ALT',unit:'U/L',altUnits:[],aliases:['alt','alat','alaniiniaminotransferaasi']},
+      {key:'ggt',label:'GGT',unit:'U/L',altUnits:[],aliases:['ggt','glutamyylitransferaasi']},
+      {key:'egfr',label:'eGFR',unit:'mL/min/1.73m²',altUnits:[],aliases:['egfr','glomerulussuodosnopeus']},
+      {key:'creatinine',label:'Creatinine',unit:'µmol/L',altUnits:[],aliases:['creatinine','kreatiniini']},
+      {key:'psa',label:'PSA',unit:'ng/mL',altUnits:[],aliases:['psa','prostataspesifinen antigeeni']},
+      {key:'glucose',label:'Fasting Glucose',unit:'mmol/L',altUnits:[],aliases:['fasting glucose','glukoosi']}
+    ],
+    import: {
+      unitConversions: [
+        {from:'nmol/l',to:'pmol/l',factor:1000.0},
+        {from:'g/dl',to:'g/l',factor:10.0},
+        {from:'mmol/mol',to:'%',m:0.09148,b:2.152}
+      ],
+      unitEquivalents: [['mu/l','miu/l'],['µg/l','ug/l','ng/ml'],['ml/min/1.73m2','ml/min/1.73m²'],['µmol/l','umol/l']]
+    }
+  });
+
+  // 1) The exact Synlab export (Nordic names, nmol/L E2, mmol/mol HbA1c, censored >64).
+  var _syn = 'sampled,order,test_en,test_original,result,unit,ref_low,ref_high,lab_flag,note,source_file\n'
+    + '2026-11-26 10:25,S-Estradioli,Estradiol,S -Estradioli,0.49,nmol/l,0,0.16,,,r1\n'
+    + '2026-11-26 10:25,B-PVK+T,Hematocrit,B -Hematokriitti,45,%,39,50,Normal,,r2\n'
+    + '2026-11-26 10:25,B-PVK+T,Hemoglobin,B -Hemoglobiini,147,g/l,134,167,Normal,,r3\n'
+    + '2026-11-26 10:25,S-Ferritiini,Ferritin,S -Ferritiini,72,µg/l,30,400,Normal,,r4\n'
+    + '2026-11-26 10:25,S-Alaniiniaminotransferaasi,ALT,S -Alaniiniaminotransferaasi,51,U/l,0,50,Abnormal,,r5\n'
+    + '2026-11-26 10:25,S-Tyreotropiini,TSH,S -Tyreotropiini,2.5,mU/l,0.61,4.4,,,r6\n'
+    + '2026-11-26 10:25,fS-Lipidit,Total cholesterol,fS-Kolesteroli,3.2,mmol/l,0,5.0,Normal,,r7\n'
+    + '2026-11-26 10:25,fS-Lipidit,HDL cholesterol,fS-HDL-kolesteroli,0.92,mmol/l,1.00,,Abnormal,,r8\n'
+    + '2026-11-26 10:25,"Pt-Glomerulussuodosnopeus, estimoitu",eGFR,"Pt-Glomerulussuodosnopeus, estimoitu",70,ml/min/1.73m2,77,,Abnormal,,r9\n'
+    + '2026-11-26 10:25,"Pt-Glomerulussuodosnopeus, estimoitu",Creatinine,S -Kreatiniini,103,µmol/l,60,100,Abnormal,,r10\n'
+    + '2026-11-26 10:25,B-Hemoglobiini-A1c,HbA1c,B -Hemoglobiini-A1c,30,mmol/mol,20,42,Normal,,r11\n'
+    + '2026-11-26 10:25,S-Testosteroni,Testosterone,S -Testosteroni,>64,nmol/l,10,38,Abnormal,,r12\n'
+    + '2026-11-26 10:25,S-Prostataspesifinen antigeeni,PSA,S -Prostataspesifinen antigeeni,0.63,µg/l,0,3.5,Normal,,r13\n'
+    + '2026-11-26 10:25,S-Glutamyylitransferaasi,GGT,S -Glutamyylitransferaasi,13,U/l,0,60,Normal,,r14\n'
+    + '2026-11-26 10:25,fP-Glukoosi,Fasting glucose,fP-Glukoosi,4.7,mmol/l,4.0,6.0,Normal,,r15\n';
+  var _P = G._labImportParseCsv(_syn);
+  function _mv(P, d, k){ var r=P.mapped.filter(function(m){return m.date===d&&m.key===k;})[0]; return r?r.value:null; }
+  check('import: parses the Synlab export, one date', _P.dates.length === 1 && _P.dates[0] === '2026-11-26');
+  check('import: E2 0.49 nmol/L → 490 pmol/L', Math.abs(_mv(_P,'2026-11-26','estradiol') - 490) < 0.5);
+  check('import: HbA1c 30 mmol/mol → ~4.9 %', Math.abs(_mv(_P,'2026-11-26','hba1c') - 4.9) < 0.1);
+  check('import: censored ">64" testosterone → 64', _mv(_P,'2026-11-26','total_t') === 64);
+  check('import: hemoglobin g/l passthrough → 147', _mv(_P,'2026-11-26','hemoglobin') === 147);
+  check('import: PSA µg/l ≡ ng/mL → 0.63', _mv(_P,'2026-11-26','psa') === 0.63);
+  check('import: TSH mU/l ≡ mIU/L → 2.5', _mv(_P,'2026-11-26','tsh') === 2.5);
+  check('import: eGFR notation ml/min/1.73m2 → 70', _mv(_P,'2026-11-26','egfr') === 70);
+  check('import: creatinine µmol/l → 103', _mv(_P,'2026-11-26','creatinine') === 103);
+  var _synKeys = _P.mapped.map(function(m){return m.key;});
+  check('import: maps the full recognised panel', ['estradiol','hematocrit','hemoglobin','alt','tsh','tc','hdl','egfr','creatinine','hba1c','total_t','psa','ggt','glucose'].every(function(k){return _synKeys.indexOf(k)!==-1;}));
+  check('import: ferritin (no marker) is reported unmapped, not dropped', _P.unmapped.some(function(u){return /ferritin/i.test(u.name);}));
+
+  // 2) A DIFFERENT lab's layout proves it's generic: US column names, ng/dL, pg/mL,
+  //    "Name, Qualifier" order, and a header the Synlab file doesn't use.
+  var _us = 'date,analyte,value,units\n'
+    + '2026-10-02,"Testosterone, Total",577,ng/dL\n'
+    + '2026-10-02,Hemoglobin A1c,5.4,%\n'
+    + '2026-10-02,Estradiol,45,pg/mL\n';
+  var _U = G._labImportParseCsv(_us);
+  check('import: a different lab layout parses (generic columns)', _U.dates[0] === '2026-10-02');
+  check('import: "Testosterone, Total" ng/dL → ~20 nmol/L', Math.abs(_mv(_U,'2026-10-02','total_t') - 20) < 0.1);
+  check('import: Hemoglobin A1c 5.4 % passthrough', _mv(_U,'2026-10-02','hba1c') === 5.4);
+  check('import: Estradiol 45 pg/mL → ~165 pmol/L', Math.abs(_mv(_U,'2026-10-02','estradiol') - 165.4) < 0.5);
+
+  // 3) Word-order / specimen-prefix tolerance, and free vs total stay distinct.
+  check('import match: "S -Testosteroni" → total_t', G._labMatchMarker('S -Testosteroni') === 'total_t');
+  check('import match: "Testosterone, Free" → free_t (not total)', G._labMatchMarker('Testosterone, Free') === 'free_t');
+  check('import match: an unknown name → null', G._labMatchMarker('Reverse T3') == null);
+
+  // 4) A truly unparseable file is reported, not silently empty.
+  check('import: a file with no test column errors clearly', !!G._labImportParseCsv('foo,bar\n1,2\n').error);
+
+  // 5) Plausibility: a unit slip that produces an absurd value is flagged (but still
+  //    shown), while a legitimately-high on-cycle value is NOT flagged.
+  check('import plausible: on-cycle E2 490 pmol/L (range 41-160) is NOT flagged',
+    G._labPlausible(G._labMarkerIndex['estradiol'], 490, 'male').ok === true);
+  check('import plausible: supraphysiologic total T 64 (range 8.6-29) is NOT flagged',
+    G._labPlausible(G._labMarkerIndex['total_t'], 64, 'male').ok === true);
+  check('import plausible: a 1000x unit slip (E2 left as 0.49) IS flagged',
+    G._labPlausible(G._labMarkerIndex['estradiol'], 0.49, 'male').ok === false);
+  check('import plausible: testosterone 64000 (unit error) IS flagged',
+    G._labPlausible(G._labMarkerIndex['total_t'], 64000, 'male').ok === false);
+  // End to end: a CSV whose testosterone is 1000x wrong surfaces as suspect in the parse.
+  var _bad = 'date,analyte,value,units\n2026-10-02,Testosterone,64000,nmol/l\n';
+  var _B = G._labImportParseCsv(_bad);
+  check('import: an absurd parsed value is marked suspect with a reason',
+    _B.mapped[0] && _B.mapped[0].suspect === true && /check the unit/.test(_B.mapped[0].suspectReason));
+
+  if (_ciSaved) G._labSetCatalogue(_ciSaved);
+}
+
 // wiring: the Labs tab is registered end-to-end in index.html
 check('Labs tab button present',        html.includes("switchTab('labs',this)"));
 check('Labs content pane present',      html.includes('id="tab-labs"'));
