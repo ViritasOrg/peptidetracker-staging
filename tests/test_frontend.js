@@ -16174,6 +16174,58 @@ if (typeof G._labImportParseCsv === 'function') {
   if (_ciSaved) G._labSetCatalogue(_ciSaved);
 }
 
+// ── PER-MARKER TREND PAGE ─────────────────────────────────────────────────────
+// Tap a test → a page with all its values, a trend line, and a coloured normal range.
+if (typeof G._labLinFit === 'function' && typeof G._labOpenMarker === 'function') {
+  var _mtSaved = G._labMarkers, _mtBw = G._tcBwEntries;
+  G._labSetCatalogue({
+    version:'t', panels:[],
+    markers:[
+      {key:'free_t',label:'Free Testosterone',unit:'pmol/L',panel:'hormones',direction:'band',safety:false,
+       ranges:{male:{low:243,high:804}},altUnits:[],meaning:'unbound T',note:''},
+      {key:'hematocrit',label:'Hematocrit',unit:'%',panel:'cbc',direction:'band',safety:true,
+       ranges:{male:{low:40,high:54}},altUnits:[],meaning:'red cell share',note:''}
+    ]
+  });
+
+  // _labLinFit: rising series → positive slope; falling → negative; one date → null.
+  var _upFit = G._labLinFit([{date:'2026-02-12',value:217},{date:'2026-06-26',value:400},{date:'2026-09-15',value:634}]);
+  check('marker fit: a rising series has a positive trend slope', _upFit && _upFit.slope > 0);
+  var _dnFit = G._labLinFit([{date:'2026-02-12',value:634},{date:'2026-09-15',value:217}]);
+  check('marker fit: a falling series has a negative trend slope', _dnFit && _dnFit.slope < 0);
+  check('marker fit: a single draw has no trend line (null)', G._labLinFit([{date:'2026-02-12',value:217}]) == null);
+  check('marker fit: an empty series is null', G._labLinFit([]) == null);
+
+  // _labMarkersWithData: only markers that have a value, in catalogue order.
+  G._tcBwEntries = [
+    {id:'a',date:'2026-02-12',markers:{free_t:{value:217,unit:''},hematocrit:{value:45,unit:''}}},
+    {id:'b',date:'2026-09-15',markers:{free_t:{value:634,unit:''}}}
+  ];
+  var _wd = G._labMarkersWithData(G._tcBwEntries);
+  check('by-test: lists markers that have data', _wd.indexOf('free_t') !== -1 && _wd.indexOf('hematocrit') !== -1);
+  check('by-test: excludes markers with no value', G._labMarkersWithData([{id:'c',date:'2026-01-01',markers:{}}]).length === 0);
+
+  // The BY TEST card renders tappable rows that open the marker page.
+  if (typeof G._labByTestCard === 'function') {
+    var _card = G._labByTestCard(G._tcBwEntries);
+    check('by-test card: present with a heading', /BY TEST/.test(_card));
+    check('by-test card: a row opens the marker trend page', /_labOpenMarker\('free_t'\)/.test(_card));
+    check('by-test card: shows the latest value, not the first', /634/.test(_card));
+  }
+
+  // Opening the marker page and drawing its chart must not throw (canvas stub present).
+  var _drewOk = true;
+  try { G._labOpenMarker('free_t'); } catch (_e) { _drewOk = false; }
+  check('marker page: opens and draws without error', _drewOk === true);
+  check('marker page: a single-draw marker still opens (no trend, no throw)', (function(){
+    G._tcBwEntries = [{id:'z',date:'2026-02-12',markers:{free_t:{value:217,unit:''}}}];
+    try { G._labOpenMarker('free_t'); return true; } catch(_e){ return false; }
+  })());
+  if (typeof G._labCloseMarker === 'function') G._labCloseMarker();
+
+  G._labMarkers = _mtSaved; G._tcBwEntries = _mtBw;
+}
+
 // wiring: the Labs tab is registered end-to-end in index.html
 check('Labs tab button present',        html.includes("switchTab('labs',this)"));
 check('Labs content pane present',      html.includes('id="tab-labs"'));
