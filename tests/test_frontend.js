@@ -12993,8 +12993,14 @@ if (typeof G._tcE2Series === 'function' && typeof G._tcFreeTSeries === 'function
   check('E2: AI band note cites the single sourced 1 mg/day dose', /1 mg\/day|anastrozole/i.test(_e2c.note));
 
   // 4) AI at/above the anchor applies the sourced reduction as a point.
+  // _tcAiMgPerDay counts doses over a trailing 14-day window and excludes any stamped in
+  // the future (doses sit at local noon). A dose dated "today" is therefore in or out of
+  // the window depending on the wall-clock hour the suite runs at — so 14 daily doses
+  // averaged 1.0 mg/day only after noon, and 0.93 before it, flipping this point into a
+  // band and the test red every morning. Spanning 15 days keeps exactly 14 doses inside
+  // the window at every hour, so the average is a stable 1.0 mg/day (the anchor) regardless.
   var _e2Log3 = _e2Log.slice();
-  for (var _aj=0; _aj<14; _aj++){ var _aj2=new Date(Date.now()-_aj*86400000);
+  for (var _aj=0; _aj<15; _aj++){ var _aj2=new Date(Date.now()-_aj*86400000);
     _e2Log3.push({compId:'anastrozole',doseMg:'1',date:_aj2.toISOString().slice(0,10)}); }
   var _e2d = G._tcFreeTSeries(_e2Log3.slice().sort(function(a,b){return a.date<b.date?-1:1;}), {}).e2;
   check('E2: AI at the anchor dose gives a point (~80% reduction), not a band',
