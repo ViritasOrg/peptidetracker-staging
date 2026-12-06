@@ -336,6 +336,21 @@ function _labDerivedFreeT(entry, entries) {
   return _labFreeTFrom(tt, shbg > 0 ? shbg : 0, entry.date || '', entries, entry);
 }
 
+// Dated estimated-free-T points (one per draw that measured total T but not free T),
+// oldest→newest. Each carries {date, value (pmol/L), entry, basis, shbg}. Used to plot
+// and label the calculated value on the free-T trend page and the BY TEST row, always
+// marked as an estimate — never a measured free T, which _labDerivedFreeT refuses to
+// override. Empty for every marker but free_t.
+function _labFreeTEstPoints(entries) {
+  var out = [];
+  (entries || []).forEach(function (e) {
+    if (!e || !e.date) return;
+    var d = _labDerivedFreeT(e, entries);
+    if (d) out.push({ date: e.date, value: d.ft, entry: e, basis: d.basis, shbg: d.shbg });
+  });
+  return out.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+}
+
 // One renderer for the calculated free-T card, used by the add sheet and the entry card.
 // ⚠️ The raw Vermeulen cFT is shown, never scaled. Calculated free T (cFT-V) overestimates
 // a direct assay — centrally ~1.19x, up to ~1.5x (Fiers 2018, PMID 29618085; backend doc
@@ -897,6 +912,22 @@ function _labOpenMarker(key) {
   var rangeTxt = (r.low != null || r.high != null)
     ? ('Normal ' + (r.low != null ? r.low : '') + (r.low != null && r.high != null ? '–' : (r.high != null ? '≤ ' : '≥ ')) + (r.high != null ? r.high : '') + ' ' + (m.unit || ''))
     : 'No reference range for this marker';
+  // Estimated free-T points get their own open-ring legend entry and a caption naming the
+  // latest one's value and which SHBG it used, so the calculated value is unmistakably an
+  // estimate (Henrik, 2026-12-06: "clearly marked as a estimate based on prior sbhg values").
+  var est = (key === 'free_t') ? _labFreeTEstPoints(_tcBwEntries) : [];
+  var estLegend = est.length
+    ? '<span style="display:inline-flex;align-items:center;gap:5px"><span style="width:9px;height:9px;border:2px solid var(--muted2);border-radius:50%;display:inline-block"></span>Calculated (estimate)</span>'
+    : '';
+  var estCaption = '';
+  if (est.length) {
+    var le = est[est.length - 1];
+    estCaption = '<div style="font-size:11px;color:var(--muted2);margin-top:6px;line-height:1.45">'
+      + 'Open rings are a <b>calculated</b> free T for a draw that did not measure it: '
+      + _esc(le.date) + ' ≈ <b>' + le.value + ' pmol/L</b>, Vermeulen from total T and '
+      + _esc(le.basis) + ' (SHBG ' + le.shbg + ' nmol/L). A calculated free T reads higher than a direct lab assay; enter a measured free T to replace it.'
+      + '</div>';
+  }
   ov.innerHTML = '<div style="max-width:560px;margin:0 auto">'
     + '<div style="display:flex;align-items:center;gap:10px;margin:6px 4px 10px">'
       + '<div style="flex:1;font-size:16px;font-weight:800;color:var(--text)">' + _esc(m.label) + (m.safety ? ' <span style="color:var(--warning);font-size:11px">◆</span>' : '') + '</div>'
@@ -908,8 +939,10 @@ function _labOpenMarker(key) {
         + '<span style="display:inline-flex;align-items:center;gap:5px"><span style="width:14px;height:8px;background:var(--accent3);opacity:.22;border-radius:2px;display:inline-block"></span>Normal range</span>'
         + '<span style="display:inline-flex;align-items:center;gap:5px"><span style="width:14px;height:2px;background:var(--accent);display:inline-block"></span>Your values</span>'
         + '<span style="display:inline-flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px dashed var(--muted2);display:inline-block"></span>Trend</span>'
+        + estLegend
       + '</div>'
       + '<div style="font-size:12px;color:var(--muted);margin-top:8px">' + _esc(rangeTxt) + '</div>'
+      + estCaption
     + '</div></div>'
     + (m.meaning ? '<div class="card"><div style="padding:14px 16px;font-size:12.5px;color:var(--muted2);line-height:1.5">' + _esc(m.meaning) + (m.note ? '<br><br>' + _esc(m.note) : '') + '</div></div>' : '')
     + '</div>';
@@ -937,6 +970,10 @@ function _labDrawMarkerChart(canvasId, key) {
     var v = _labCanonical(e, key);
     return (v != null && e && e.date) ? { date: e.date, value: v, entry: e } : null;
   }).filter(Boolean).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  // Estimated free-T points (draws with total T but no measured free T) are plotted too,
+  // as open rings, clearly marked — never for any other marker.
+  var estPts = (key === 'free_t') ? _labFreeTEstPoints(_tcBwEntries) : [];
+  var all = series.concat(estPts).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
   var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
   var cssW = canvas.offsetWidth || 320, cssH = 210;
   canvas.width = cssW * dpr; canvas.height = cssH * dpr;
@@ -945,14 +982,14 @@ function _labDrawMarkerChart(canvasId, key) {
   var PAD = { top: 12, right: 14, bottom: 26, left: 44 };
   var cW = cssW - PAD.left - PAD.right, cH = cssH - PAD.top - PAD.bottom;
 
-  if (!series.length) {
+  if (!all.length) {
     ctx.fillStyle = '#888'; ctx.font = '12px -apple-system,system-ui,sans-serif';
     ctx.fillText('No values yet for this test.', PAD.left, PAD.top + 20);
     return;
   }
   var r = _labRangeFor(m, sex) || {};
-  // y-range covers the data AND the reference bounds, with a 8% margin.
-  var vals = series.map(function (p) { return p.value; });
+  // y-range covers the data (measured AND estimated) AND the reference bounds, with a 8% margin.
+  var vals = all.map(function (p) { return p.value; });
   var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals);
   if (r.low != null) { vmin = Math.min(vmin, r.low); vmax = Math.max(vmax, r.low); }
   if (r.high != null) { vmin = Math.min(vmin, r.high); vmax = Math.max(vmax, r.high); }
@@ -961,11 +998,11 @@ function _labDrawMarkerChart(canvasId, key) {
   vmin -= span * 0.08; vmax += span * 0.08;
   if (vmin < 0 && Math.min.apply(null, vals) >= 0 && (r.low == null || r.low >= 0)) vmin = 0;
 
-  // x across dates (single point sits centred).
-  var t0 = new Date(series[0].date + 'T12:00:00').getTime();
-  var t1 = new Date(series[series.length - 1].date + 'T12:00:00').getTime();
+  // x across dates (single point sits centred), spanning measured + estimated draws.
+  var t0 = new Date(all[0].date + 'T12:00:00').getTime();
+  var t1 = new Date(all[all.length - 1].date + 'T12:00:00').getTime();
   var tspan = (t1 - t0) || 1;
-  function xOf(ms) { return series.length === 1 ? (PAD.left + cW / 2) : (PAD.left + ((ms - t0) / tspan) * cW); }
+  function xOf(ms) { return all.length === 1 ? (PAD.left + cW / 2) : (PAD.left + ((ms - t0) / tspan) * cW); }
   function yOf(v) { return PAD.top + cH - ((v - vmin) / (vmax - vmin)) * cH; }
 
   // Normal-range band (clamped to the plot).
@@ -991,18 +1028,19 @@ function _labDrawMarkerChart(canvasId, key) {
   }
   ctx.textAlign = 'start';
 
-  // Trend line (dashed) — least squares across the dates.
+  // Trend line (dashed) — least squares across the MEASURED draws only, drawn across the
+  // whole axis (endpoints from the fit's own origin, so a calculated point never shifts it).
   var fit = _labLinFit(series);
   if (fit) {
-    var yA = fit.intercept;
-    var yB = fit.intercept + fit.slope * ((t1 - t0) / 86400000);
+    var yA = fit.intercept + fit.slope * ((t0 - fit.x0ms) / 86400000);
+    var yB = fit.intercept + fit.slope * ((t1 - fit.x0ms) / 86400000);
     ctx.strokeStyle = 'var(--muted2)'; ctx.strokeStyle = '#8a8f98';
     ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
     ctx.beginPath(); ctx.moveTo(xOf(t0), yOf(yA)); ctx.lineTo(xOf(t1), yOf(yB)); ctx.stroke();
     ctx.setLineDash([]);
   }
 
-  // The line joining the actual draws.
+  // The line joining the actual (measured) draws.
   ctx.strokeStyle = '#0a84ff'; ctx.lineWidth = 2; ctx.lineJoin = 'round';
   ctx.beginPath();
   series.forEach(function (p, i) {
@@ -1011,24 +1049,47 @@ function _labDrawMarkerChart(canvasId, key) {
   });
   ctx.stroke();
 
-  // Dots, coloured by in/out of range (through _labFlagOn so total-T reads 'expected'
-  // rather than high while free T is in its band).
+  // A dashed grey connector runs from the last measured draw out to the estimated
+  // point(s), so the calculated value reads as a projection, not a measurement.
+  function msOf(p) { return new Date(p.date + 'T12:00:00').getTime(); }
+  if (estPts.length && series.length) {
+    ctx.strokeStyle = '#8a8f98'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    var lastM = series[series.length - 1];
+    ctx.moveTo(xOf(msOf(lastM)), yOf(lastM.value));
+    estPts.forEach(function (p) { ctx.lineTo(xOf(msOf(p)), yOf(p.value)); });
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // Measured dots: filled, coloured by in/out of range (through _labFlagOn so total-T
+  // reads 'expected' rather than high while free T is in its band).
   series.forEach(function (p) {
     var fl = _labFlagOn(p.entry, key, sex);
     var col = (fl === 'high' || fl === 'low') ? (m.safety ? '#ff453a' : '#ff9f0a') : '#34c759';
-    var x = xOf(new Date(p.date + 'T12:00:00').getTime()), y = yOf(p.value);
+    var x = xOf(msOf(p)), y = yOf(p.value);
     ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
     ctx.lineWidth = 1.5; ctx.strokeStyle = '#000'; ctx.stroke();
+  });
+
+  // Estimated dots: open rings (hollow = calculated, not measured), coloured by the
+  // derived value's own band. Flagged through _labFlagOn (the one flag path) by giving it
+  // a synthetic entry carrying the calculated value — never a raw _labFlag call.
+  estPts.forEach(function (p) {
+    var fl = _labFlagOn({ markers: { free_t: { value: p.value, unit: '' } } }, 'free_t', sex);
+    var col = (fl === 'high' || fl === 'low') ? (m.safety ? '#ff453a' : '#ff9f0a') : '#34c759';
+    var x = xOf(msOf(p)), y = yOf(p.value);
+    ctx.beginPath(); ctx.arc(x, y, 3.6, 0, Math.PI * 2);
+    ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke();
   });
 
   // x-axis date labels: first, middle-ish, last (avoid crowding).
   ctx.fillStyle = '#9aa'; ctx.font = '9px -apple-system,system-ui,sans-serif';
   function dlabel(iso) { var p = iso.split('-'); return p[2] + '/' + p[1]; }
-  var idxs = series.length <= 3 ? series.map(function (_, i) { return i; }) : [0, Math.floor((series.length - 1) / 2), series.length - 1];
+  var idxs = all.length <= 3 ? all.map(function (_, i) { return i; }) : [0, Math.floor((all.length - 1) / 2), all.length - 1];
   idxs.forEach(function (i) {
-    var p = series[i];
+    var p = all[i];
     var x = xOf(new Date(p.date + 'T12:00:00').getTime());
-    ctx.textAlign = i === 0 ? 'left' : (i === series.length - 1 ? 'right' : 'center');
+    ctx.textAlign = i === 0 ? 'left' : (i === all.length - 1 ? 'right' : 'center');
     ctx.fillText(dlabel(p.date), Math.max(PAD.left, Math.min(PAD.left + cW, x)), PAD.top + cH + 14);
   });
   ctx.textAlign = 'start';
@@ -1051,16 +1112,32 @@ function _labByTestCard(entries) {
   });
   var rows = keys.map(function (k) {
     var m = _labMarkerIndex[k]; if (!m) return '';
-    var le = latestFor[k]; if (!le) return '';
-    var last = { value: _labCanonical(le, k) };
-    var fl = _labFlagOn(le, k, sex);   // through the rule, never raw _labFlag
+    var le = latestFor[k];
+    var last = le ? { value: _labCanonical(le, k) } : null;
+    var fl = le ? _labFlagOn(le, k, sex) : '';   // through the rule, never raw _labFlag
+    var isEst = false;
+    // Free T: when the most recent draw measured total T but not free T, the latest value
+    // shown here is the calculated estimate (marked "calc"), not the older measured one.
+    if (k === 'free_t') {
+      var newest = (entries && entries[0]) ? entries[0] : null;
+      var der = newest ? _labDerivedFreeT(newest, entries) : null;
+      if (der && (!le || (newest.date || '') > le.date)) {
+        last = { value: der.ft };
+        // through the one flag path (synthetic entry), never a raw _labFlag.
+        fl = _labFlagOn({ markers: { free_t: { value: der.ft, unit: '' } } }, 'free_t', sex);
+        isEst = true;
+      }
+    }
+    if (!last || last.value == null) return '';
     var meta = _labFlagMeta(fl, m && m.safety);
     var spark = _labSparkline(entries, k);
     var pill = fl ? '<span style="font-size:9px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:' + meta.color + ';border:1px solid ' + meta.color + '55;border-radius:5px;padding:1px 5px;flex-shrink:0">' + _esc(meta.label) + '</span>' : '';
+    var estChip = isEst ? '<span style="font-size:9px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--muted2);border:1px solid var(--muted2);border-radius:5px;padding:1px 5px;flex-shrink:0">calc</span>' : '';
     return '<div onclick="_labOpenMarker(\'' + _esc(k) + '\')" style="display:flex;align-items:center;gap:8px;padding:11px 2px;border-bottom:1px solid var(--border);cursor:pointer">'
       + '<div style="font-size:13px;font-weight:600;color:var(--text)">' + _esc(m.label) + (m.safety ? ' <span style="color:var(--warning);font-size:10px">◆</span>' : '') + '</div>'
       + spark
       + '<div style="margin-left:auto;font-size:13px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums">' + (Math.round(last.value * 100) / 100) + ' <span style="font-size:10px;color:var(--muted2);font-weight:500">' + _esc(m.unit || '') + '</span></div>'
+      + estChip
       + pill
       + '<span style="color:var(--muted2);font-size:14px;flex-shrink:0">›</span>'
       + '</div>';

@@ -16695,6 +16695,61 @@ if (typeof G._labDrawStatus === 'function') {
     check('the draw detail view shows the calculated free-T row',
       /_labDerivedFreeT\(entry, entries\) \? [\s\S]{0,120}_labDerivedFTCard/.test(_ldSrc));
 
+    // ── THE CALCULATED FREE T IS PLOTTED AND LISTED, MARKED AS AN ESTIMATE ──
+    // Henrik, 2026-12-06: "The last blood test didn't have free T so I want a calculated
+    // value to be shown, but clearly marked as a estimate based on prior sbhg values."
+    // Install a known catalogue carrying total_t/free_t/shbg (the by-test list and the
+    // marker page key off _labMarkers/_labMarkerIndex, which earlier blocks leave in an
+    // arbitrary state), and restore it afterwards.
+    const _etCat = G._labMarkers;
+    G._labSetCatalogue({ version:'t', panels:[], markers:[
+      {key:'total_t',label:'Total Testosterone',unit:'nmol/L',panel:'hormones',direction:'band',safety:false,ranges:{male:{low:8.6,high:29}},altUnits:[]},
+      {key:'free_t',label:'Free Testosterone',unit:'pmol/L',panel:'hormones',direction:'band',safety:false,ranges:{male:{low:243,high:804}},altUnits:[],meaning:'unbound T'},
+      {key:'shbg',label:'SHBG',unit:'nmol/L',panel:'hormones',direction:'band',safety:false,ranges:{male:{low:18,high:54}},altUnits:[]},
+    ]});
+    const _vFT = Math.round(G._tcVermeulenFT(64, 39));   // 64 nmol/L with the Sep SHBG 39
+    const _estEntries = [
+      {id:'feb', date:'2026-02-12', markers:{free_t:{value:223,unit:''},total_t:{value:16.2,unit:''},shbg:{value:45,unit:''}}},
+      {id:'sep', date:'2026-09-15', markers:{free_t:{value:634,unit:''},total_t:{value:43.3,unit:''},shbg:{value:39,unit:''}}},
+      {id:'nov', date:'2026-11-26', markers:{total_t:{value:64,unit:''}}},
+    ];
+    // _labFreeTEstPoints: one calculated point for the total-T-only draw, none for the rest.
+    const _ep = G._labFreeTEstPoints(_estEntries);
+    check('est free-T: exactly the total-T-only draw gets a calculated point',
+      _ep.length === 1 && _ep[0].date === '2026-11-26' && _ep[0].value === _vFT, JSON.stringify(_ep));
+    check('est free-T: the point names the prior SHBG it used (2026-09-15, not Jun)',
+      _ep.length === 1 && /2026-09-15/.test(_ep[0].basis));
+    check('est free-T: a draw that measured free T yields no estimate point',
+      G._labFreeTEstPoints([_estEntries[0], _estEntries[1]]).length === 0);
+
+    // BY TEST: when the newest draw measured total T but not free T, its free-T row shows
+    // the calculated estimate, marked "calc" — not the older measured 634.
+    if (typeof G._labByTestCard === 'function') {
+      const _bt = G._labByTestCard([_estEntries[2], _estEntries[1], _estEntries[0]]);  // newest-first
+      check('by-test: the free-T latest value is the calculated estimate',
+        new RegExp('>\\s*' + _vFT + '\\s*<span[\\s\\S]{0,400}?calc').test(_bt) && !/634/.test(_bt), _bt.slice(0, 60));
+      check('by-test: the estimate row opens the free-T trend page',
+        /_labOpenMarker\('free_t'\)/.test(_bt));
+    }
+
+    // The marker trend page opens with an estimated point present, without throwing, and
+    // builds the estimate legend + caption from the live _labFreeTEstPoints.
+    const _mpSave = G._tcBwEntries;
+    G._tcBwEntries = [_estEntries[2], _estEntries[1], _estEntries[0]];
+    let _mpEstOk = true; try { G._labOpenMarker('free_t'); } catch (_e) { _mpEstOk = false; }
+    if (typeof G._labCloseMarker === 'function') G._labCloseMarker();
+    check('marker page: opens with a calculated free-T point without error', _mpEstOk === true);
+    G._tcBwEntries = _mpSave;
+
+    // The trend page labels the estimate: its own open-ring legend and a caption naming the
+    // SHBG basis; the chart feeds on _labFreeTEstPoints only for free T.
+    check('marker page: the estimate has its own “calculated” legend and caption',
+      /Calculated \(estimate\)/.test(_ldSrc) && /Open rings are a <b>calculated<\/b>/.test(_ldSrc));
+    check('marker page: estimated points come from _labFreeTEstPoints, free T only',
+      /key === 'free_t'\) \? _labFreeTEstPoints\(_tcBwEntries\) : \[\]/.test(_ldSrc) &&
+      /Estimated dots: open rings/.test(_ldSrc));
+
+    if (_etCat) G._labSetCatalogue(_etCat);
     G._tcBwEntries = _vSave.bw; G._tcp = _vSave.tcp; G._tcShbgBaseline = _vSave.sb; G._labAdd = _vSave.add;
   } else {
     check('free T is calculated from total T and the draw’s own SHBG', false, '_labFreeTFrom missing');
