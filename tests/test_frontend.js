@@ -13051,6 +13051,48 @@ if (typeof G._tcE2Series === 'function' && typeof G._tcFreeTSeries === 'function
     check('E2: the chart draws the overlay without error', _e2drew === true);
   }
 
+  // 8) HIDDEN BY DEFAULT + a checkbox to show it (2026-12-08). The E2 prediction is OFF
+  //    unless the user ticks "SHOW ESTRADIOL (E2)". Both the card wrapper and the chart's
+  //    pink overlay read _tcShowE2(); the pre-fix source drew the overlay and showed the
+  //    card whenever a paired draw existed, with no way to hide either.
+  if (typeof G._tcShowE2 === 'function' && typeof G._tcToggleE2 === 'function'
+      && typeof G._tcDrawManualChart === 'function') {
+    var _e2vSaveGE = G.document.getElementById;
+    try { G.localStorage.removeItem('tc-show-e2'); } catch (_e) {}
+    check('E2 toggle: hidden by default (no stored preference)', G._tcShowE2() === false);
+    G._tcToggleE2({ checked: true });
+    check('E2 toggle: ticking it shows E2, and the choice is stored',
+      G._tcShowE2() === true && G.localStorage.getItem('tc-show-e2') === 'true');
+    G._tcToggleE2({ checked: false });
+    check('E2 toggle: unticking hides it again, and stores the choice',
+      G._tcShowE2() === false && G.localStorage.getItem('tc-show-e2') === 'false');
+
+    // The chart's pink overlay follows the toggle. Capture what the chart strokes.
+    var _e2vStrokes = [];
+    var _e2vCtx = { scale:noop,beginPath:noop,arc:noop,fill:noop,fillText:noop,closePath:noop,save:noop,
+      restore:noop,fillRect:noop,setLineDash:noop,strokeRect:noop,translate:noop,rotate:noop,moveTo:noop,
+      lineTo:noop,measureText:function(){return{width:0};},createLinearGradient:function(){return{addColorStop:noop};},
+      stroke:function(){ _e2vStrokes.push(this.strokeStyle); } };
+    G.document.getElementById = function(id){
+      return id === 'tc-e2-chart'
+        ? { style:{}, classList:{add:noop,remove:noop,contains:function(){return false;}},
+            offsetWidth:350, offsetHeight:250, getContext:function(){ return _e2vCtx; } }
+        : _e2vSaveGE(id);
+    };
+    G._tcBwEntries = [{date:'2026-09-15', total_t:43.3, shbg:39, estradiol:240}];  // calibrated
+    function _e2vOverlayDrawn(){
+      _e2vStrokes = [];
+      try { G._tcDrawManualChart('tc-e2-chart', _e2Log.slice()); } catch (_e) {}
+      return _e2vStrokes.indexOf('#e879c9') >= 0;
+    }
+    try { G.localStorage.removeItem('tc-show-e2'); } catch (_e) {}
+    check('E2 toggle: hidden → the chart draws no pink E2 overlay', _e2vOverlayDrawn() === false);
+    G._tcToggleE2({ checked: true });
+    check('E2 toggle: shown → the chart draws the pink E2 overlay', _e2vOverlayDrawn() === true);
+    try { G.localStorage.removeItem('tc-show-e2'); } catch (_e) {}
+    G.document.getElementById = _e2vSaveGE;
+  }
+
   G._tcp = _e2p0; G._tcBwEntries = _e2bw0; G._tcGhStack = _e2gh0; G._tcE2Model = _e2m0;
 }
 
