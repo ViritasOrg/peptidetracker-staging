@@ -2187,6 +2187,25 @@ function _tcToggleAvgLine(el) {
   _tcDrawManualChart('tc-main-chart', validLog, _tcChartZoom);
 }
 
+// Estradiol prediction is OFF by default: the card and the chart's E2 overlay both
+// read this. A missing/other value means hidden; only an explicit 'true' shows it.
+function _tcShowE2() {
+  try { return localStorage.getItem('tc-show-e2') === 'true'; } catch (e) { return false; }
+}
+function _tcToggleE2(el) {
+  var v = el ? !!el.checked : !_tcShowE2();
+  setData('tc-show-e2', v);
+  if (typeof pushPepSettingsToAgent === 'function') pushPepSettingsToAgent({ 'tc-show-e2': v });
+  // Toggle the card in place (no rebuild → the view does not shift) and redraw the
+  // chart so its E2 overlay appears or disappears.
+  if (typeof document !== 'undefined') {
+    var wrap = document.getElementById('tc-e2-card-wrap');
+    if (wrap) wrap.style.display = v ? '' : 'none';
+  }
+  var validLog = _tcCurveLog();
+  _tcDrawManualChart('tc-main-chart', validLog, _tcChartZoom);
+}
+
 function _tcAttachPanListeners(canvas) {
   if (!canvas) return;
   if (canvas._tcTouchStart) {
@@ -5325,7 +5344,7 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
   // below free T ~200-2500 on a shared axis and would read as a flat line). Only when a
   // calibrated prediction exists; an uncalibrated band stays in the card, not the chart.
   var _e2 = _S.e2;
-  var _e2draw = !!(_e2 && _e2.calibrated && calFT);
+  var _e2draw = !!(_e2 && _e2.calibrated && calFT && _tcShowE2());
   var _E2_COL = '#e879c9';
 
   var PAD = {top:12, right: _e2draw ? 48 : 14, bottom:26, left:52};
@@ -6803,6 +6822,10 @@ function buildTCalc() {
       '<input type="checkbox" ' + (_tcShowAvg() ? 'checked' : '') + ' onchange="_tcToggleAvgLine(this)" style="accent-color:#5ad1b0;width:13px;height:13px;cursor:pointer;margin:0"> ' +
       '<span style="color:#5ad1b0">■</span> STEADY-STATE AVERAGE' +
       '</label>';
+    html += '<label style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:0.6px;color:var(--muted2);cursor:pointer;margin-bottom:8px;user-select:none">' +
+      '<input type="checkbox" ' + (_tcShowE2() ? 'checked' : '') + ' onchange="_tcToggleE2(this)" style="accent-color:#e879c9;width:13px;height:13px;cursor:pointer;margin:0"> ' +
+      '<span style="color:#e879c9">■</span> SHOW ESTRADIOL (E2)' +
+      '</label>';
     // ── ATTRIBUTION LEGEND ───────────────────────────────────────────────────
     // Only appears when more than one compound feeds the curve; with a single ester
     // there is nothing to attribute. Rows come from _tcAttrRows, the same helper the
@@ -6997,7 +7020,9 @@ function buildTCalc() {
   html += '</div>'; // close card
 
   // ── Estradiol (E2) prediction ────────────────────────
-  html += _tcE2CardHtml();
+  // Hidden by default; the "SHOW ESTRADIOL (E2)" checkbox in the chart controls toggles
+  // this wrapper in place so the view never shifts.
+  html += '<div id="tc-e2-card-wrap" style="' + (_tcShowE2() ? '' : 'display:none') + '">' + _tcE2CardHtml() + '</div>';
 
   // ── Debug dump ──────────────────────────────────────────────────────────────
   {
