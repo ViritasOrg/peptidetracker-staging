@@ -367,6 +367,44 @@ function _piCatEntry(tier, id) {
 }
 function _piDefaultUnit(tier) { return tier === 'peptide' ? 'µg' : 'mg'; }
 
+// ── MILLILITRES IN, MILLIGRAMS OUT ───────────────────────────────────────────
+// Henrik, 2026-12-09: "If I pick Nebido (250mg/ml) and then 5ml I expect the actual
+// dose to be calculated." An oil is drawn by volume but the record, the row and the
+// free-T curve are all in mg, so when a volume is entered for a compound whose vial
+// strength is known it is converted to mg on save (and shown live as it is typed).
+// mg/ml comes from the same catalogue the rest of the app reads — never guessed.
+function _piConcMgPerMl(tier, id) {
+  if (tier === 'trt') return (typeof _trtDefaultConc === 'function') ? (_trtDefaultConc(id) || 0) : 0;
+  if (tier === 'enhanced') return (typeof _enhConcMgPerMl === 'function') ? (_enhConcMgPerMl(id) || 0) : 0;
+  return 0;  // peptides and anything without a known vial strength keep the unit entered
+}
+// The stored dose/unit for the current draft: a millilitre volume on an oil with a
+// known strength becomes mg; everything else is left exactly as entered.
+function _piStoredDose(d) {
+  var ml = parseDec(d.dose);
+  var conc = _piConcMgPerMl(d.tier, d.compId);
+  if (String(d.unit) === 'ml' && conc > 0 && ml > 0) {
+    return { dose: String(Math.round(ml * conc * 100) / 100), unit: 'mg', converted: true, conc: conc };
+  }
+  return { dose: String(parseDec(d.dose)), unit: d.unit || _piDefaultUnit(d.tier), converted: false, conc: conc };
+}
+function _piMlPreview_html(d) {
+  if (!d) return '';
+  var conc = _piConcMgPerMl(d.tier, d.compId);
+  var ml = parseDec(d.dose);
+  if (!(String(d.unit) === 'ml' && conc > 0 && ml > 0)) return '';
+  var cat = _piCatEntry(d.tier, d.compId);
+  var nm = cat ? cat.name : d.compId;
+  return '= <b>' + _esc(String(Math.round(ml * conc * 100) / 100)) + ' mg</b> · ' +
+    _esc(nm) + ' ' + _esc(String(conc)) + ' mg/ml';
+}
+function _piMlPreview() {
+  var el = document.getElementById('pi-ml-mg'); if (!el) return;
+  var html = _piMlPreview_html(_piDraft);
+  if (html) { el.style.display = 'block'; el.innerHTML = html; }
+  else { el.style.display = 'none'; el.textContent = ''; }
+}
+
 function openPastInjection(tier) {
   var t = (tier === 'peptide' || tier === 'enhanced') ? tier : 'trt';
   var cat = _piCat(t);
@@ -413,11 +451,15 @@ function _piHtml() {
        '<button onclick="_piClose()" style="background:none;border:none;color:var(--muted2);font-size:24px;cursor:pointer;line-height:1;font-family:inherit">×</button></div>';
   h += '<div style="font-size:11px;color:var(--muted2);line-height:1.5;margin-bottom:16px">Add injections you took before you started tracking. They appear in your history and feed the free-T curve in T-Calc and T-History.</div>';
   h += '<label style="'+lSty+'">Type</label><div style="display:flex;gap:6px;margin-bottom:16px">'+tierBtns+'</div>';
-  h += '<label style="'+lSty+'">Compound</label><select onchange="_piSetField(\'compId\',this.value)" style="'+iSty+';margin-bottom:16px">'+compOpts+'</select>';
-  h += '<div style="display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin-bottom:16px">';
-  h += '<div><label style="'+lSty+'">Dose</label><input type="text" inputmode="decimal" value="'+_esc(String(d.dose||''))+'" placeholder="0" oninput="_piSetField(\'dose\',this.value)" style="'+iSty+'"></div>';
-  h += '<div><label style="'+lSty+'">Unit</label><select onchange="_piSetField(\'unit\',this.value)" style="'+iSty+'">'+unitOpts+'</select></div>';
+  h += '<label style="'+lSty+'">Compound</label><select onchange="_piSetField(\'compId\',this.value);_piMlPreview()" style="'+iSty+';margin-bottom:16px">'+compOpts+'</select>';
+  h += '<div style="display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin-bottom:6px">';
+  h += '<div><label style="'+lSty+'">Dose</label><input type="text" inputmode="decimal" value="'+_esc(String(d.dose||''))+'" placeholder="0" oninput="_piSetField(\'dose\',this.value);_piMlPreview()" style="'+iSty+'"></div>';
+  h += '<div><label style="'+lSty+'">Unit</label><select onchange="_piSetField(\'unit\',this.value);_piMlPreview()" style="'+iSty+'">'+unitOpts+'</select></div>';
   h += '</div>';
+  // Live mg conversion for a volume entered against a known vial strength (hidden until
+  // ml is the unit and the compound has a concentration). Updated in place as typed.
+  var _piPre = _piMlPreview_html(d);
+  h += '<div id="pi-ml-mg" style="font-size:12px;color:var(--accent);min-height:16px;margin-bottom:16px;'+(_piPre?'':'display:none')+'">'+_piPre+'</div>';
   // THE DATE BOX STAYS IN ITS OWN COLUMN. Henrik, 2026-11-19, with a screenshot: he could
   // not tap the Time buttons. iOS gives a date input a minimum width of its own, and a
   // grid column sized `1.4fr` grows to fit it, so the box lay over "—" and AM and took
@@ -561,7 +603,10 @@ async function savePastInjection() {
   var name = cat ? cat.name : d.compId;
   var dot  = (cat && cat.dot) ? cat.dot : (d.tier === 'trt' ? '#e05050' : '#888');
   var meta = (typeof _injPkMeta === 'function') ? _injPkMeta(d.tier, d.compId) : { ester: null, half_life_days: null };
-  var tier = d.tier, compId = d.compId, doseMg = parseDec(d.dose);
+  var tier = d.tier, compId = d.compId;
+  // A volume on an oil with a known strength is converted to mg here; the record, the
+  // row and the free-T curve are all in mg. Anything else is stored exactly as entered.
+  var _stored = _piStoredDose(d);
   var logged = !!d.logged;
   // A run entered together is one run. The id lets a restore rebuild it as a group
   // rather than as N identical unrelated rows — the 2026-08-07 lesson, kept.
@@ -576,7 +621,7 @@ async function savePastInjection() {
   var written = [], failed = 0;
   for (var i = 0; i < dates.length; i++) {
     var body = { cycle_id: 'manual', date: dates[i], compound_id: compId, compound_name: name,
-                 tier: tier, dose: String(doseMg), unit: d.unit || _piDefaultUnit(tier),
+                 tier: tier, dose: _stored.dose, unit: _stored.unit,
                  dot: dot, time_of_day: (d.time || null), active: true, logged: logged,
                  source: 'manual', series_id: seriesId,
                  // WHEN it was taken, like a tick on Today writes: a dose dated today is
@@ -616,7 +661,7 @@ async function savePastInjection() {
   // free-T model, and mirroring it here would put it back in through the side door.
   if (tier === 'trt' && logged && typeof _tcp !== 'undefined' && _tcp) {
     _tcp.manualLog = _tcp.manualLog || [];
-    written.forEach(function(e){ _tcp.manualLog.push({ compId: compId, doseMg: doseMg, date: e.date }); });
+    written.forEach(function(e){ _tcp.manualLog.push({ compId: compId, doseMg: parseDec(_stored.dose), date: e.date }); });
     _tcp.manualLog.sort(function(a,b){ return (a.date||'') < (b.date||'') ? -1 : (a.date||'') > (b.date||'') ? 1 : 0; });
     if (typeof _tcSaveProfile === 'function') _tcSaveProfile();
   }
