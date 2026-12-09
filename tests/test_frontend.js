@@ -2556,6 +2556,79 @@ console.log('\n── Editing when a dose was taken ─────────�
   G._injectionsCache = _dSave.c; G._viewDate = _dSave.vd;
 }
 
+// ── Today: after editing a dose, offer to update the active protocol ──────────
+// Henrik, 2026-12-09: "edit a planned injection in Today view and after get a question
+// if I want to update the active protocol with the new dose." The one-row override
+// above stays as it was; this is the SEPARATE, optional second step.
+{
+  console.log('\n── Today: offer to update the protocol ───────────────');
+  const _tdJs2 = fs.readFileSync(path.join(__dirname, '../tab-today.js'), 'utf8');
+  // The offer is wired after the row override, never inside it (the structural guard
+  // above keeps the protocol out of _setInjectionDose).
+  check('saving a Today dose then offers the protocol update',
+    /await _setInjectionDose\(id, v\); _offerProtocolDoseUpdate\(id, v\);/.test(_tdJs2));
+
+  const _pSave = {us:G._userStacks, ai:G._activeStackIndices, cache:G._injectionsCache, vd:G._viewDate,
+    save:G.saveStacksToBackend, gen:G.generateAndPushInjections, refr:G.refreshInjectionsCache,
+    bt:G.buildToday, sdi:G.showDayInline, tch:G._tcFetchHistory, pend:G._protoDosePending};
+  // A plain per-injection mg protocol — exactly how Henrik's Nebido is stored.
+  G._userStacks = [{ id:'s1', name:'Main Event Energy', cycle_start:'2026-11-01',
+    trt:{enabled:true, compounds:[{id:'nebido', name:'Nebido', dose:'87.5', unit:'mg', days:[1]}]}, enhanced:{} }];
+  G._activeStackIndices = [0];
+  G._viewDate = null;
+  G._injectionsCache = {'2026-12-09':[{id:'n1', date:'2026-12-09', compound_id:'nebido',
+    compound_name:'Nebido', dose:'87.5', unit:'mg', tier:'trt', cycle_id:'s1', logged:true, active:true}]};
+  const _nrow = G._injectionsCache['2026-12-09'][0];
+
+  check('proto dose: the active-stack compound is matched for a plain mg oil row',
+    !!(G._protoDoseMatch(_nrow)||{}).comp && G._protoDoseMatch(_nrow).comp.id==='nebido');
+  check('proto dose: a peptide row is not matched (AM/PM dose model)',
+    G._protoDoseMatch({compound_id:'retatrutide', tier:'peptide', unit:'mg', cycle_id:'s1'})===null);
+  check('proto dose: a rate-unit row is not matched',
+    G._protoDoseMatch({compound_id:'nebido', tier:'trt', unit:'mg/week', cycle_id:'s1'})===null);
+  G._userStacks[0].trt.compounds[0].unit='mg/week';
+  check('proto dose: a plan stored as a rate is left alone (no wrong conversion)',
+    G._protoDoseMatch({compound_id:'nebido', tier:'trt', unit:'mg', cycle_id:'s1'})===null);
+  G._userStacks[0].trt.compounds[0].unit='mg';
+
+  G._protoDosePending=null;
+  G._offerProtocolDoseUpdate('n1', 87.5);
+  check('proto dose: no prompt when the dose already matches the plan', G._protoDosePending===null);
+  G._offerProtocolDoseUpdate('n1', 125);
+  check('proto dose: a differing dose stages the protocol update',
+    !!G._protoDosePending && G._protoDosePending.newVal==='125' && G._protoDosePending.compId==='nebido');
+
+  let _savedStacks=false, _regen=null, _refr=false;
+  G.saveStacksToBackend = async()=>{ _savedStacks=true; return {ok:true}; };
+  G.generateAndPushInjections = async(st,from)=>{ _regen={id:st&&st.id, from:from}; };
+  G.refreshInjectionsCache = async()=>{ _refr=true; };
+  G.buildToday = ()=>{}; G.showDayInline = ()=>{}; G._tcFetchHistory = async()=>{};
+  // The shared mock element has no .remove(); a real modal node does. Give the close
+  // path a removable node so the suite exercises confirm/cancel as the browser would.
+  const _geSave2 = G.document.getElementById;
+  G.document.getElementById = (id) => (id==='proto-dose-modal'||id==='proto-dose-err')
+    ? { remove(){}, style:{}, textContent:'' } : _geSave2(id);
+  await G.confirmProtocolDoseUpdate();
+  check('proto dose: confirming writes the new dose into the active protocol',
+    G._userStacks[0].trt.compounds[0].dose==='125', String(G._userStacks[0].trt.compounds[0].dose));
+  check('  …and saves, regenerates the active stack and refreshes the cache',
+    _savedStacks && !!_regen && _regen.id==='s1' && _refr);
+  check('  …and clears the pending change', G._protoDosePending===null);
+
+  // "Just this one": the plan and the pending state are untouched; nothing regenerates.
+  G._userStacks[0].trt.compounds[0].dose='87.5';
+  G._offerProtocolDoseUpdate('n1', 150);
+  let _savedAfterCancel=false; G.saveStacksToBackend=async()=>{_savedAfterCancel=true;return{ok:true};};
+  G._closeProtocolDosePrompt();
+  check('proto dose: "just this one" leaves the protocol and pending state alone',
+    G._userStacks[0].trt.compounds[0].dose==='87.5' && G._protoDosePending===null && !_savedAfterCancel);
+
+  G.document.getElementById = _geSave2;
+  G._userStacks=_pSave.us; G._activeStackIndices=_pSave.ai; G._injectionsCache=_pSave.cache; G._viewDate=_pSave.vd;
+  G.saveStacksToBackend=_pSave.save; G.generateAndPushInjections=_pSave.gen; G.refreshInjectionsCache=_pSave.refr;
+  G.buildToday=_pSave.bt; G.showDayInline=_pSave.sdi; G._tcFetchHistory=_pSave.tch; G._protoDosePending=_pSave.pend;
+}
+
 
 // ── Evidence grades + research citations ─────────────────────────────────────
 // Henrik, 2026-08-12: "this app will basically have research citations and t-calc

@@ -301,6 +301,7 @@ function _todayTimeCell(item, dose){
 // reads changes, and the curve bins by day regardless.
 var _injTimeEditId=null;
 var _injDoseEditId=null;
+var _protoDosePending=null;
 function _findCachedInjection(id){
   var found=null;
   Object.keys(_injectionsCache).forEach(function(dk){
@@ -942,7 +943,7 @@ async function saveInjectionDose(){
   // as nothing — the silent-mismatch shape this app keeps getting bitten by.
   if(!(v>0)){ if(err)err.textContent='Enter a dose above 0.'; return; }
   _closeInjectionDoseEditor();
-  if(id) await _setInjectionDose(id, v);
+  if(id){ await _setInjectionDose(id, v); _offerProtocolDoseUpdate(id, v); }
 }
 async function _setInjectionDose(id, val){
   var row=_findCachedInjection(id);
@@ -965,5 +966,119 @@ async function _setInjectionDose(id, val){
   if(row.logged && typeof _tcFetchHistory==='function'){
     try{ await _tcFetchHistory(true); }
     catch(e){ _logErr('todayDoseOverride', e); }
+  }
+}
+
+// ── …AND, IF HE WANTS IT, THE PLAN TOO ───────────────────────────────────────
+// Henrik, 2026-12-09: "I want to be able to edit a planned injection in Today view
+// and after get a question if I want to update the active protocol with the new
+// dose." _setInjectionDose above changes THIS injection only — that is the record of
+// what went in, and the structural test keeps the protocol out of it. The protocol is
+// a separate, OPTIONAL step, offered here after the row is saved, so a one-off ("ran
+// low today") and a real change of dose are two different answers to one question.
+//
+// Only a compound that sits in an active protocol as a PLAIN per-injection dose in the
+// same unit as the row is offered: the row carries mg per injection, and a stored RATE
+// ("350 mg/week") or a different unit would need the cadence to convert and could write
+// a wrong number into the plan. Those keep the one-row override and no prompt. A dose
+// that already matches the plan is not offered either — there is nothing to change.
+function _protoDoseMatch(row){
+  if(!row||!row.compound_id) return null;
+  if(row.tier!=='trt'&&row.tier!=='enhanced') return null;  // peptides carry AM/PM doses, not one
+  var unit=String(row.unit||'');
+  if(!unit||unit.indexOf('/')>=0) return null;
+  var canon=(typeof _canonCompoundId==='function')?_canonCompoundId:function(x){return x;};
+  var want=canon(row.compound_id);
+  var idxs=(typeof _activeStackIndices!=='undefined'&&_activeStackIndices)?_activeStackIndices.slice():[];
+  // The stack whose cycle id wrote this row is tried first, so the right protocol is
+  // picked when two active protocols share a compound.
+  idxs.sort(function(a,b){
+    var ca=(typeof _stackCycleId==='function')?_stackCycleId(_userStacks[a]||{}):'';
+    var cb=(typeof _stackCycleId==='function')?_stackCycleId(_userStacks[b]||{}):'';
+    return ((ca===row.cycle_id)?0:1)-((cb===row.cycle_id)?0:1);
+  });
+  for(var i=0;i<idxs.length;i++){
+    var st=(typeof _userStacks!=='undefined')?_userStacks[idxs[i]]:null; if(!st) continue;
+    var lists=[(st.trt&&st.trt.compounds)||[],(st.enhanced&&st.enhanced.compounds)||[]];
+    for(var L=0;L<lists.length;L++){
+      for(var j=0;j<lists[L].length;j++){
+        var c=lists[L][j];
+        if(canon(c.id)!==want) continue;
+        if(String(c.unit||'')!==unit) return null;          // plan is in another unit
+        if(String(c.unit||'').indexOf('/')>=0) return null;  // plan is a rate, not per-injection
+        return {stackIdx:idxs[i], stack:st, comp:c};
+      }
+    }
+  }
+  return null;
+}
+function _offerProtocolDoseUpdate(id,newVal){
+  var row=_findCachedInjection(id); if(!row) return;
+  var nv=Math.round((parseDec(newVal)||0)*1000)/1000;
+  if(!(nv>0)) return;
+  var m=_protoDoseMatch(row); if(!m) return;
+  var prev=Math.round((parseDec(m.comp.dose)||0)*1000)/1000;
+  if(prev===nv) return;  // the plan already says this — nothing to ask
+  _protoDosePending={stackIdx:m.stackIdx, compId:m.comp.id, newVal:String(nv)};
+  var unit=(row.unit?((typeof UNIT_LABELS!=='undefined'&&UNIT_LABELS[row.unit])||row.unit):'');
+  var name=_tdName(row.compound_name||row.compound_id,row.compound_id)||'this compound';
+  var sName=m.stack.name||'your active protocol';
+  var btn='display:block;width:100%;padding:12px 14px;border-radius:10px;border:none;font-size:13px;font-weight:800;letter-spacing:0.4px;cursor:pointer;margin-bottom:10px;text-align:center;font-family:inherit;';
+  var o=document.createElement('div');
+  o.id='proto-dose-modal';
+  o.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.93);z-index:10000;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:20px 16px 40px;';
+  o.innerHTML='<div style="max-width:420px;margin:20px auto 0;background:var(--surface);border:1px solid var(--border);border-radius:16px;overflow:hidden">'
+    +'<div style="padding:16px 18px;border-bottom:1px solid var(--border)">'
+    +'<div style="font-size:16px;font-weight:800;color:var(--text)">Update the protocol?</div>'
+    +'<div style="font-size:12px;color:var(--muted2);margin-top:3px">'+_esc(name)+' &middot; '+_esc(sName)+'</div>'
+    +'</div>'
+    +'<div style="padding:16px 18px">'
+    +'<div style="font-size:13px;color:var(--text);line-height:1.6;margin-bottom:14px">'
+    +'This injection is now <b>'+_esc(String(_protoDosePending.newVal))+(unit?' '+_esc(unit):'')+'</b>. '
+    +_esc(sName)+' still plans <b>'+_esc(String(prev))+(unit?' '+_esc(unit):'')+'</b> for '+_esc(name)+'. '
+    +'Update the protocol so its future injections use '+_esc(String(_protoDosePending.newVal))+(unit?' '+_esc(unit):'')+' too? '
+    +'Doses you have already ticked keep what they were.</div>'
+    +'<button onclick="confirmProtocolDoseUpdate()" style="'+btn+'background:var(--accent);color:#000">UPDATE PROTOCOL</button>'
+    +'<button onclick="_closeProtocolDosePrompt()" style="'+btn+'background:var(--surface2);color:var(--text);border:1px solid var(--border)">JUST THIS ONE</button>'
+    +'<div id="proto-dose-err" style="font-size:11px;color:var(--danger);min-height:14px;text-align:center"></div>'
+    +'</div></div>';
+  document.body.appendChild(o);
+}
+function _closeProtocolDosePrompt(){
+  var o=document.getElementById('proto-dose-modal');
+  if(o) o.remove();
+  _protoDosePending=null;
+}
+async function confirmProtocolDoseUpdate(){
+  var p=_protoDosePending; if(!p){ _closeProtocolDosePrompt(); return; }
+  var st=(typeof _userStacks!=='undefined')?_userStacks[p.stackIdx]:null;
+  var err=document.getElementById('proto-dose-err');
+  if(!st){ _closeProtocolDosePrompt(); return; }
+  var canon=(typeof _canonCompoundId==='function')?_canonCompoundId:function(x){return x;};
+  var comp=null;
+  [(st.trt&&st.trt.compounds)||[],(st.enhanced&&st.enhanced.compounds)||[]].forEach(function(arr){
+    arr.forEach(function(c){ if(!comp&&canon(c.id)===canon(p.compId)) comp=c; });
+  });
+  if(!comp){ _closeProtocolDosePrompt(); return; }
+  var prevDose=comp.dose;
+  comp.dose=p.newVal;
+  try{
+    var r=await saveStacksToBackend();
+    if(r&&r.ok===false) throw new Error('save failed');
+    var _t0=new Date(NOW); _t0.setHours(0,0,0,0);
+    if(typeof generateAndPushInjections==='function') await generateAndPushInjections(st,_t0);
+    if(typeof refreshInjectionsCache==='function') await refreshInjectionsCache();
+  }catch(e){
+    comp.dose=prevDose;
+    if(typeof _logErr==='function') _logErr('protoDoseUpdate', e);
+    if(err){ err.textContent='Could not update the protocol — try again.'; }
+    return;
+  }
+  _closeProtocolDosePrompt();
+  if(_viewDate){ showDayInline(_viewDate, document.querySelector('.week-day.selected-day')); }
+  else { buildToday(); }
+  if(typeof _tcFetchHistory==='function'){
+    try{ await _tcFetchHistory(true); }
+    catch(e){ if(typeof _logErr==='function') _logErr('protoDoseUpdate', e); }
   }
 }
