@@ -1942,8 +1942,9 @@ console.log(`\n${'─'.repeat(59)}`);
     /fall after today and will not be written/.test(thJs));
 
   // The write must land before anything re-reads the record.
-  const _saveFn = thJs.slice(thJs.indexOf('async function savePastInjection()'),
-                             thJs.indexOf('async function savePastInjection()') + 6000);
+  // savePastInjection is the last function in tab-thist.js; slice to the end of the file
+  // so the whole function is searched (a fixed-length window silently truncated it once).
+  const _saveFn = thJs.slice(thJs.indexOf('async function savePastInjection()'));
   check('a logged dose is written before the record is re-read',
     _saveFn.indexOf('await _tcFetchHistory(true)') > -1 &&
     _saveFn.indexOf("injWriteOne(body, 'pastInjection')") < _saveFn.indexOf('await _tcFetchHistory(true)'));
@@ -5472,7 +5473,57 @@ console.log('\n── An edit re-reads the cache: the protocol path now ──�
     check('ml→mg: the record stores the computed mg, not the ml volume',
       posted.length===1 && posted[0].dose==='125' && posted[0].unit==='mg', JSON.stringify(posted[0]||null));
 
+    // ── INJECTION SITE, ENTERED WITH THE DOSE (Henrik, 2026-12-09) ───────────
+    // "the injection site must be entered at the same time, not like a weird step
+    // later." The site is chosen in the sheet, from the SAME body picker the Today
+    // row uses, and saved on the row. Fails on the pre-fix source: the sheet had no
+    // site control, savePastInjection wrote no site, and setInjSite had no draft path.
+    G._piDraft = {tier:'trt', compId:'nebido', dose:'100', unit:'mg', date: today, time:'', isSeries:false, logged:true};
+    const _sheetT = G._piHtml();
+    check('the sheet offers an injection-site control for an oil',
+      /id="pi-site-wrap"/.test(_sheetT) && /id="pi-site"/.test(_sheetT) && /Injection site/.test(_sheetT));
+    check('  …inviting a choice when none is set',
+      /Tap to choose where you injected/.test(_sheetT));
+    G._piDraft.site = 'r_delt';
+    check('  …and showing the chosen site, its label and its name',
+      /id="pi-site"[\s\S]*?R1[\s\S]*?Right delt/.test(G._piSiteWrapHtml(G._piDraft)));
+    check('the site control mirrors _injSiteApplies for an enhanced compound',
+      (G._piSiteWrapHtml({tier:'enhanced',compId:'tren_e'}) !== '') ===
+      G._injSiteApplies({tier:'enhanced',compound_id:'tren_e'}));
+    check('  …and an oral tablet (no vial strength) never gets it',
+      G._piSiteWrapHtml({tier:'enhanced',compId:'anavar'}) === '');
+    check('a peptide sheet has no site control, only the empty wrap', (function(){
+      G._piDraft = {tier:'peptide', compId:'pt141', dose:'1', unit:'mg', date: today, time:'', isSeries:false, logged:true};
+      const s = G._piHtml(); return /id="pi-site-wrap"><\/div>/.test(s) && !/id="pi-site"/.test(s); })());
+
+    // The pick from the body picker lands on the draft; nothing is written to the backend,
+    // because the row does not exist yet — it is saved with the rest of the sheet.
+    let _cbSite; G._injSiteEditId = 'pi-draft'; G._injSiteDraftCb = function(s){ _cbSite = s; };
+    G._piDraft = {tier:'trt', compId:'nebido', dose:'100', unit:'mg', date: today, time:'', isSeries:false, logged:true};
+    posted = [];
+    await G.setInjSite('l_quad');
+    check('picking a spot in draft mode hands the site back and writes no row',
+      _cbSite === 'l_quad' && posted.length === 0, _cbSite + ' / wrote ' + posted.length);
+    check('  …and the draft callback is cleared when the picker closes', G._injSiteDraftCb === null);
+
+    // End to end: an oil saved with a site carries it into the record and the cache row,
+    // so the site is never a separate tap afterwards.
+    posted = [];
+    G._piDraft = {tier:'trt', compId:'nebido', dose:'100', unit:'mg', date: daysAgo(1), time:'', isSeries:false, logged:true, site:'r_glute'};
+    await G.savePastInjection();
+    check('a sited oil writes its site into the record',
+      posted.length===1 && posted[0].site==='r_glute', JSON.stringify(posted[0]||null));
+    check('  …and the Today cache row carries it, so no later tap is needed',
+      G._piToCacheRow({id:'z', date:today, site:'r_glute'}, true).site === 'r_glute');
+    // A peptide never carries a site, even if the draft somehow still holds one.
+    posted = [];
+    G._piDraft = {tier:'peptide', compId:'pt141', dose:'1', unit:'mg', date: daysAgo(1), time:'', isSeries:false, logged:true, site:'r_glute'};
+    await G.savePastInjection();
+    check('a peptide row is written with no site',
+      posted.length===1 && (posted[0].site === null || posted[0].site === undefined), JSON.stringify(posted[0]||null));
+
     G.fetch = _svFetch; G.authHeaders = _svAuth; G._piDraft = _svDraft;
+    G._injSiteEditId = null; G._injSiteDraftCb = null;
     G.document.getElementById = _svGetEl;
   }
 
@@ -19357,8 +19408,7 @@ console.log('\n── injection deletes: scoped, and never a record ────
     // doses it just wrote and re-reads the history, which is the same guarantee without
     // routing through a profile cache.
     const _thA = fs.readFileSync(path.join(path.dirname(path.resolve(htmlPath)),'tab-thist.js'),'utf8');
-    const addFn = _thA.slice(_thA.indexOf('async function savePastInjection()'),
-                             _thA.indexOf('async function savePastInjection()') + 6000);
+    const addFn = _thA.slice(_thA.indexOf('async function savePastInjection()'));
     check('logging a dose forces a fresh history read', /_tcFetchHistory\(true\)/.test(addFn));
     check('  …and the curve only sees what was actually taken',
       /tier === 'trt' && logged &&/.test(addFn));

@@ -300,6 +300,10 @@ var _injSiteEditId=null;
 // True when the picker was opened by tapping an unlogged row: picking a site then also
 // ticks the dose (see _todayRowTap in tab-today.js).
 var _injSiteLogOnPick=false;
+// Set when the picker is opened against a DRAFT (the add-injection sheet) rather than a
+// stored row. In that mode a tap hands the site back to the caller instead of writing to
+// the backend — the row does not exist yet, it is being built in the sheet.
+var _injSiteDraftCb=null;
 // Switching views is pure display — it must never touch what is recorded. The panes
 // are already in the DOM, so this only flips visibility and the caption, and the hint
 // has to flip with it because the left/right mirroring is opposite on the two views.
@@ -323,6 +327,7 @@ function _closeInjSitePicker(){
   if(o&&o.parentNode)o.parentNode.removeChild(o);
   _injSiteEditId=null;
   _injSiteLogOnPick=false;
+  _injSiteDraftCb=null;
 }
 // The button on the Today row: the site when there is one, a target glyph when not.
 function _injSiteButton(dose){
@@ -358,9 +363,13 @@ function _injSiteRefreshDose(){
   if(row) el.innerHTML=_injSiteSub(row);
 }
 function openInjSitePicker(id,opts){
-  var row=(typeof _findCachedInjection==='function')?_findCachedInjection(id):null;
+  // A draft row (the add-injection sheet) stands in for a stored one that does not exist
+  // yet; otherwise the row is read from the cache as before.
+  var draftRow=opts&&opts.draftRow;
+  var row=draftRow||((typeof _findCachedInjection==='function')?_findCachedInjection(id):null);
   if(!row) return false;
   _injSiteEditId=id;
+  _injSiteDraftCb=(opts&&opts.onPick)||null;
   var logMode=!!(opts&&opts.logOnPick)&&!row.logged;
   _injSiteLogOnPick=logMode;
   var o=document.createElement('div');
@@ -431,7 +440,7 @@ function openInjSitePicker(id,opts){
       // The dose is changed HERE, not on the Today row (Henrik, 2026-11-12: "too easy to by
       // misstake click the dosage instead of checking the injection … lets the dose change be
       // on the injection window instead"). The editor opens on top; the picker stays put.
-      +((typeof openInjectionDoseEditor==='function')?('<button onclick="openInjectionDoseEditor(\''+_esc(String(id))+'\')" style="'+btn+'background:var(--surface2);color:var(--text);border:1px solid var(--border)">CHANGE DOSE</button>'):'')
+      +((typeof openInjectionDoseEditor==='function'&&!draftRow)?('<button onclick="openInjectionDoseEditor(\''+_esc(String(id))+'\')" style="'+btn+'background:var(--surface2);color:var(--text);border:1px solid var(--border)">CHANGE DOSE</button>'):'')
       +'<button onclick="_closeInjSitePicker()" style="'+btn+'background:var(--surface2);color:var(--text);border:1px solid var(--border)">CLOSE</button>'
     +'</div></div>';
   document.body.appendChild(o);
@@ -443,8 +452,12 @@ function openInjSitePicker(id,opts){
 async function setInjSite(site){
   var id=_injSiteEditId;
   var logIt=_injSiteLogOnPick;
+  var cb=_injSiteDraftCb;
   if(!id) return;
   if(site!==null&&!_injSiteValid(site)) return;   // only the six the picture has
+  // Draft mode: no stored row exists yet, so hand the choice back to the sheet instead
+  // of writing to the backend. The sheet saves it with the rest of the row.
+  if(cb){ _closeInjSitePicker(); cb(site); return; }
   _closeInjSitePicker();
   await _setInjectionSite(id,site);
   // Log mode: the site tap IS the tick. Sequential, so the two PUTs to the same row
