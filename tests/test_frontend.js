@@ -5442,6 +5442,36 @@ console.log('\n── An edit re-reads the cache: the protocol path now ──�
       check('refused: ' + label, posted.length === 0, 'wrote ' + posted.length);
     }
 
+    // ── MILLILITRES IN, MILLIGRAMS OUT (Henrik, 2026-12-09) ──────────────────
+    // "If I pick Nebido (250mg/ml) and then 5ml I expect the actual dose to be
+    // calculated." An oil is drawn by volume; the record, the row and the free-T curve
+    // are in mg, so a volume on a known vial strength is converted. Nebido has no conc
+    // in the catalogue, so _trtDefaultConc returns 250 mg/ml — 0.5 ml → 125 mg.
+    check('ml→mg: a volume on a known oil converts to mg',
+      (function(){ var s=G._piStoredDose({tier:'trt',compId:'nebido',dose:'0.5',unit:'ml'});
+        return s.dose==='125' && s.unit==='mg' && s.converted===true; })());
+    check('  …0.35 ml of Nebido is 87.5 mg',
+      G._piStoredDose({tier:'trt',compId:'nebido',dose:'0.35',unit:'ml'}).dose==='87.5');
+    check('  …a dose already in mg is left exactly as entered',
+      (function(){ var s=G._piStoredDose({tier:'trt',compId:'nebido',dose:'100',unit:'mg'});
+        return s.dose==='100' && s.unit==='mg' && !s.converted; })());
+    check('  …a peptide in ml (no known strength) keeps its ml, never a fabricated mg',
+      (function(){ var s=G._piStoredDose({tier:'peptide',compId:'pt141',dose:'0.5',unit:'ml'});
+        return s.unit==='ml' && s.dose==='0.5' && !s.converted; })());
+    // The live preview names the mg, the compound and the strength it used.
+    check('ml→mg: the sheet previews the computed mg, compound and strength',
+      /= <b>125 mg<\/b>/.test(G._piMlPreview_html({tier:'trt',compId:'nebido',dose:'0.5',unit:'ml'}))
+      && /250 mg\/ml/.test(G._piMlPreview_html({tier:'trt',compId:'nebido',dose:'0.5',unit:'ml'})));
+    check('  …and previews nothing until ml is the chosen unit',
+      G._piMlPreview_html({tier:'trt',compId:'nebido',dose:'0.5',unit:'mg'})==='');
+    // End to end: the written record carries the converted mg, not the raw ml volume.
+    posted = [];
+    G._piDraft = {tier:'trt', compId:'nebido', dose:'0.5', unit:'ml', date: daysAgo(1),
+                  time:'', isSeries:false, logged:true};
+    await G.savePastInjection();
+    check('ml→mg: the record stores the computed mg, not the ml volume',
+      posted.length===1 && posted[0].dose==='125' && posted[0].unit==='mg', JSON.stringify(posted[0]||null));
+
     G.fetch = _svFetch; G.authHeaders = _svAuth; G._piDraft = _svDraft;
     G.document.getElementById = _svGetEl;
   }
