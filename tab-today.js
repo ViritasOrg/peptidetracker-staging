@@ -266,9 +266,26 @@ function _todayOilConc(dose){
   }
   return conc>0?conc:0;
 }
+// The strength a reconstituted peptide sits at, read from RECON_DB's DEFAULT vial and
+// water — the very pair the Recon tab opens at and already prints as the dose's mg, so it
+// is the app's own single source, not a fresh guess. Henrik, 2026-12-10, confirmed glow is
+// 50 mg GHK-Cu + 10 mg TB-500 + 10 mg BPC-157 in 3 ml = 70 mg/3 ml = 23.33 mg/ml, which is
+// exactly that default; with its strength pinned, glow reads in mg like the oils instead of
+// a bare volume. Only mg-vial recon compounds: an IU peptide (hgh, hcg) has no mg to show,
+// and a compound with no RECON_DB entry still shows nothing — the honest output.
+function _todayReconConc(dose){
+  if(!dose||typeof RECON_DB==='undefined')return 0;
+  var db=RECON_DB[dose.compound_id];
+  if(!db||(db.unit&&db.unit!=='mg'))return 0;
+  var vi=db.defaultVi!=null?db.defaultVi:0;
+  var wi=db.defaultWi!=null?db.defaultWi:(db.water?db.water.length-1:0);
+  var vial=db.vials&&db.vials[vi], water=db.water&&db.water[wi];
+  if(!(vial>0)||!(water>0))return 0;
+  return vial/water;
+}
 function _todayDrawMl(dose){
   if(!dose||String(dose.unit||'')!=='mg')return null;
-  var conc=_todayOilConc(dose);
+  var conc=_todayOilConc(dose)||_todayReconConc(dose);
   if(!(conc>0))return null;
   var mg=parseDec(dose.dose);
   if(!(mg>0))return null;
@@ -280,15 +297,17 @@ function _todayDrawMl(dose){
 // editor and the site picker all read in mg, with the ml kept beside it as the draw.
 function _todayMgFromMl(dose){
   if(!dose||String(dose.unit||'')!=='ml')return null;
-  var conc=_todayOilConc(dose);
+  var conc=_todayOilConc(dose)||_todayReconConc(dose);
   if(!(conc>0))return null;
   var ml=parseDec(dose.dose);
   if(!(ml>0))return null;
   return Math.round(ml*conc*100)/100;
 }
-// One renderer for a dose line: an oil reads "mg · ml" whichever unit it is stored in —
-// mg from a logged volume, or the ml to draw from a mg dose. Everything the app has no
-// strength for (a peptide, a tablet, glow) shows exactly what is stored.
+// One renderer for a dose line: an oil — or a peptide whose reconstituted strength is
+// pinned in RECON_DB (glow: 70 mg/3 ml = 23.33 mg/ml, confirmed by Henrik 2026-12-10) —
+// reads "mg · ml" whichever unit it is stored in: mg from a logged volume, or the ml to
+// draw from a mg dose. A tablet, an IU peptide and a compound with no strength on file
+// show exactly what is stored.
 function _injDetailText(dose){
   if(!dose)return '';
   var mg=_todayMgFromMl(dose);

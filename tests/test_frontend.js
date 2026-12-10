@@ -19818,19 +19818,52 @@ console.log('\n── Today: draw volume beside the dose ───────�
   check('  …but a mg dose returns none here (it has the draw, not a volume to convert)',
     G._todayMgFromMl({tier:'trt',compound_id:'enanthate',dose:'125',unit:'mg'})===null);
   check('  …and a compound with no known strength keeps its ml, never a fabricated mg',
-    G._todayMgFromMl({tier:'peptide',compound_id:'glow',dose:'0.5',unit:'ml'})===null);
+    G._todayMgFromMl({tier:'peptide',compound_id:'nope',dose:'0.5',unit:'ml'})===null);
   // One renderer: mg · ml whichever unit it is stored in.
   check('the row reads mg · ml for an oil stored in ml',
     G._injDetailText({tier:'enhanced',compound_id:'mast_p',dose:'1',unit:'ml'})==='100 mg · 1 ml');
   check('  …and mg · ml for the same oil stored in mg',
     G._injDetailText({tier:'enhanced',compound_id:'mast_p',dose:'120',unit:'mg'})==='120 mg · 1.2 ml');
-  check('  …while a compound with no strength (glow) is shown exactly as stored',
-    G._injDetailText({tier:'peptide',compound_id:'glow',dose:'0.5',unit:'ml'})==='0.5 ml');
+  check('  …while a compound with no strength on file is shown exactly as stored',
+    G._injDetailText({tier:'peptide',compound_id:'nope',dose:'0.5',unit:'ml'})==='0.5 ml');
   // The dose editor's complementary line: the mg a drawn volume comes to, or the draw.
   check('the dose editor shows the mg a drawn volume comes to',
     G._injDosePreviewText({tier:'enhanced',compound_id:'mast_p',dose:'1',unit:'ml'})==='= 100 mg');
   check('  …and the ml to draw for a mg dose',
     G._injDosePreviewText({tier:'enhanced',compound_id:'mast_p',dose:'120',unit:'mg'})==='Draw 1.2 ml');
+
+  // ── A PINNED-STRENGTH PEPTIDE READS IN MG TOO (Henrik, 2026-12-10) ──────────
+  // "we wont allow any compounds with unknown strength at all." glow's recipe — 50 mg
+  // GHK-Cu + 10 mg TB-500 + 10 mg BPC-157 in 3 ml = 70 mg / 3 ml = 23.33 mg/ml — is
+  // RECON_DB's default pair, the same strength the Recon tab prints, so glow now converts
+  // like an oil wherever its dose shows. Fails on the pre-fix source, where a peptide
+  // always resolved to 0 strength and the row printed a bare volume.
+  const _glowConc=G._todayReconConc({tier:'peptide',compound_id:'glow',dose:'0.5',unit:'ml'});
+  check('glow resolves to its RECON_DB default strength (70 mg / 3 ml)',
+    Math.round(_glowConc*1000)/1000===Math.round((70/3)*1000)/1000, `got ${_glowConc}`);
+  check('  …so glow logged in ml reports its mg',
+    G._todayMgFromMl({tier:'peptide',compound_id:'glow',dose:'0.5',unit:'ml'})===Math.round(0.5*(70/3)*100)/100);
+  check('  …and glow logged in mg reports the ml to draw',
+    G._todayDrawMl({tier:'peptide',compound_id:'glow',dose:'2',unit:'mg'})===Math.round(2/(70/3)*100)/100);
+  check('  …the row reads mg · ml for glow stored in ml',
+    G._injDetailText({tier:'peptide',compound_id:'glow',dose:'0.5',unit:'ml'})==='11.67 mg · 0.5 ml');
+  check('  …the dose editor shows the mg a glow volume comes to',
+    G._injDosePreviewText({tier:'peptide',compound_id:'glow',dose:'0.5',unit:'ml'})==='= 11.67 mg');
+  check('  …and the ml to draw for a glow mg dose',
+    G._injDosePreviewText({tier:'peptide',compound_id:'glow',dose:'2',unit:'mg'})==='Draw 0.09 ml');
+  // An IU-reconstituted peptide (hgh) has no mg to show, and a peptide with no RECON_DB
+  // entry stays a bare volume — the honest output where the strength is genuinely unknown.
+  check('  …but an IU peptide (hgh) reports no mg and resolves to no strength',
+    G._todayMgFromMl({tier:'peptide',compound_id:'hgh',dose:'0.1',unit:'ml'})===null
+      && G._todayReconConc({tier:'peptide',compound_id:'hgh'})===0);
+
+  // Nebido is 1000 mg / 4 ml = 250 mg/ml (Henrik, 2026-12-10: "Nebido as used so far is
+  // updated to 250mg/ml"). It carries no `conc` list, so _trtDefaultConc pins it at 250 and
+  // a past ml dose reads its mg rather than a bare volume. Locks that figure.
+  check('Nebido resolves to 250 mg/ml',
+    G._trtDefaultConc('nebido')===250, `got ${G._trtDefaultConc('nebido')}`);
+  check('  …so a Nebido dose logged in ml reads its mg at 250',
+    G._injDetailText({tier:'trt',compound_id:'nebido',dose:'1',unit:'ml'})==='250 mg · 1 ml');
 
   G._COMPOUND_CATALOG=_cat; G._userStacks=_us; G._activeStackIndices=_ai;
 }
