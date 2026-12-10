@@ -19796,15 +19796,42 @@ console.log('\n── Today: draw volume beside the dose ───────�
     G._todayDrawMl({tier:'trt',compound_id:'enanthate',dose:'125',unit:'mg'})
       ===Math.round((125/G._trtDefaultConc('enanthate'))*100)/100);
 
-  // Both renderers put it on the row.
+  // Both renderers put it on the row, through the one dose renderer.
   {
     const td=fs.readFileSync(path.join(__dirname,'../tab-today.js'),'utf8');
-    // Count the CALL SITES, not every mention — `function _todayDrawMl(dose){` matches
-    // the same text and would let one renderer go without.
-    check('  …shown on the row in both Today renderers',
-      (td.match(/var _ml=_todayDrawMl\(dose\)/g)||[]).length===2
-      && (td.match(/' · '\+_ml\+' ml'/g)||[]).length===2);
+    check('  …shown on the row in both Today renderers, via the one dose renderer',
+      (td.match(/detailEl\.textContent=_injDetailText\(dose\)/g)||[]).length===2);
   }
+
+  // ── ML IN, MG OUT ON THE SYRINGE (Henrik, 2026-12-10) ──────────────────────
+  // "A syringe is showing ml not mg, this must be updated to be useful." An oil logged by
+  // VOLUME now reads mg-forward wherever its dose shows — the row, the dose editor and the
+  // site picker — with the ml kept beside it as the draw. enanthate falls back to the
+  // solver-default strength (set just above); mast_p is a catalogue vial at 100 mg/ml.
+  // Fails on the pre-fix source: _todayDrawMl returned null for an ml dose and the row
+  // printed the bare ml, so these helpers did not exist.
+  const _enConc=G._trtDefaultConc('enanthate');
+  check('a known-strength oil logged in ml reports its mg',
+    G._todayMgFromMl({tier:'trt',compound_id:'enanthate',dose:'0.5',unit:'ml'})===Math.round(0.5*_enConc*100)/100);
+  check('  …an enhanced vial logged in ml too',
+    G._todayMgFromMl({tier:'enhanced',compound_id:'mast_p',dose:'1',unit:'ml'})===100);
+  check('  …but a mg dose returns none here (it has the draw, not a volume to convert)',
+    G._todayMgFromMl({tier:'trt',compound_id:'enanthate',dose:'125',unit:'mg'})===null);
+  check('  …and a compound with no known strength keeps its ml, never a fabricated mg',
+    G._todayMgFromMl({tier:'peptide',compound_id:'glow',dose:'0.5',unit:'ml'})===null);
+  // One renderer: mg · ml whichever unit it is stored in.
+  check('the row reads mg · ml for an oil stored in ml',
+    G._injDetailText({tier:'enhanced',compound_id:'mast_p',dose:'1',unit:'ml'})==='100 mg · 1 ml');
+  check('  …and mg · ml for the same oil stored in mg',
+    G._injDetailText({tier:'enhanced',compound_id:'mast_p',dose:'120',unit:'mg'})==='120 mg · 1.2 ml');
+  check('  …while a compound with no strength (glow) is shown exactly as stored',
+    G._injDetailText({tier:'peptide',compound_id:'glow',dose:'0.5',unit:'ml'})==='0.5 ml');
+  // The dose editor's complementary line: the mg a drawn volume comes to, or the draw.
+  check('the dose editor shows the mg a drawn volume comes to',
+    G._injDosePreviewText({tier:'enhanced',compound_id:'mast_p',dose:'1',unit:'ml'})==='= 100 mg');
+  check('  …and the ml to draw for a mg dose',
+    G._injDosePreviewText({tier:'enhanced',compound_id:'mast_p',dose:'120',unit:'mg'})==='Draw 1.2 ml');
+
   G._COMPOUND_CATALOG=_cat; G._userStacks=_us; G._activeStackIndices=_ai;
 }
 
