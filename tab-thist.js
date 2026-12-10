@@ -405,6 +405,56 @@ function _piMlPreview() {
   else { el.style.display = 'none'; el.textContent = ''; }
 }
 
+// ── INJECTION SITE, ENTERED WITH THE DOSE ─────────────────────────────────────
+// Henrik, 2026-12-09: "when you add an injection the injection site must be entered
+// at the same time, not like a weird step later." The site belongs to oils only —
+// the same test the Today row uses (_injSiteApplies) — so the control shows for TRT
+// and for an enhanced vial, and is absent for peptides, tablets and anything with no
+// draw. It opens the SAME body-image picker the Today row opens, in a draft mode that
+// writes the chosen site onto the draft instead of a stored row: one picker, one site
+// model (inj-site.js), never a second one invented here.
+function _piSiteApplies(d) {
+  return !!(d && typeof _injSiteApplies === 'function' &&
+            _injSiteApplies({ tier: d.tier, compound_id: d.compId }));
+}
+function _piSiteWrapHtml(d) {
+  if (!_piSiteApplies(d)) return '';
+  var lSty = 'font-size:10px;font-weight:700;letter-spacing:1px;color:var(--muted);text-transform:uppercase;margin-bottom:6px;display:block';
+  var lbl = (typeof _injSiteLabel === 'function') ? _injSiteLabel(d.site) : '';
+  var nm  = (typeof _injSiteName  === 'function') ? _injSiteName(d.site)  : '';
+  var set = !!lbl;
+  var face = set
+    ? '<b style="color:var(--accent)">' + _esc(lbl) + '</b> &middot; ' + _esc(nm)
+    : 'Tap to choose where you injected';
+  return '<label style="' + lSty + '">Injection site</label>' +
+    '<button type="button" id="pi-site" onclick="_piChooseSite()" style="width:100%;text-align:left;' +
+    'background:var(--surface2);border:1px solid ' + (set ? 'var(--accent)' : 'var(--border)') + ';' +
+    'border-radius:8px;padding:11px 12px;color:var(--text);font-size:15px;font-family:inherit;cursor:pointer;margin-bottom:16px">' +
+    face + '</button>';
+}
+// Updated IN PLACE, like the ml preview — a full rerender here would tear out the dose
+// field the user may be mid-type in and take the caret with it.
+function _piSiteSync() {
+  var w = document.getElementById('pi-site-wrap'); if (!w) return;
+  w.innerHTML = _piSiteWrapHtml(_piDraft);
+}
+// A synthetic row for the picker: it reads a row's site, compound, dose and date for its
+// title and selected spot. The dose is shown already converted to mg (ml in, mg out) so
+// the picker's subtitle matches what the record will hold.
+function _piDraftRow() {
+  var d = _piDraft || {};
+  var cat = _piCatEntry(d.tier, d.compId);
+  var st = _piStoredDose(d);
+  return { id: 'pi-draft', site: (d.site || null), compound_id: d.compId,
+           compound_name: (cat ? cat.name : d.compId), tier: d.tier,
+           dose: st.dose, unit: st.unit, date: (d.date || ''), logged: false };
+}
+function _piChooseSite() {
+  if (!_piDraft || typeof openInjSitePicker !== 'function') return;
+  openInjSitePicker('pi-draft', { draftRow: _piDraftRow(),
+    onPick: function(site){ if (_piDraft) _piDraft.site = (site || null); _piSiteSync(); } });
+}
+
 function openPastInjection(tier) {
   var t = (tier === 'peptide' || tier === 'enhanced') ? tier : 'trt';
   var cat = _piCat(t);
@@ -451,7 +501,7 @@ function _piHtml() {
        '<button onclick="_piClose()" style="background:none;border:none;color:var(--muted2);font-size:24px;cursor:pointer;line-height:1;font-family:inherit">×</button></div>';
   h += '<div style="font-size:11px;color:var(--muted2);line-height:1.5;margin-bottom:16px">Add injections you took before you started tracking. They appear in your history and feed the free-T curve in T-Calc and T-History.</div>';
   h += '<label style="'+lSty+'">Type</label><div style="display:flex;gap:6px;margin-bottom:16px">'+tierBtns+'</div>';
-  h += '<label style="'+lSty+'">Compound</label><select onchange="_piSetField(\'compId\',this.value);_piMlPreview()" style="'+iSty+';margin-bottom:16px">'+compOpts+'</select>';
+  h += '<label style="'+lSty+'">Compound</label><select onchange="_piSetField(\'compId\',this.value);_piMlPreview();_piSiteSync()" style="'+iSty+';margin-bottom:16px">'+compOpts+'</select>';
   h += '<div style="display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin-bottom:6px">';
   h += '<div><label style="'+lSty+'">Dose</label><input type="text" inputmode="decimal" value="'+_esc(String(d.dose||''))+'" placeholder="0" oninput="_piSetField(\'dose\',this.value);_piMlPreview()" style="'+iSty+'"></div>';
   h += '<div><label style="'+lSty+'">Unit</label><select onchange="_piSetField(\'unit\',this.value);_piMlPreview()" style="'+iSty+'">'+unitOpts+'</select></div>';
@@ -469,6 +519,14 @@ function _piHtml() {
   h += '<div style="min-width:0"><label style="'+lSty+'">'+(d.isSeries?'First injection':'Date')+'</label><input type="date" class="pi-date" value="'+_esc(d.date||'')+'" max="'+_thTodayStr()+'" onclick="try{this.showPicker()}catch(e){}" onchange="_piSetField(\'date\',this.value)" style="'+iSty+';cursor:pointer;min-width:0;max-width:100%;-webkit-appearance:none;appearance:none"></div>';
   h += '<div style="min-width:0"><label style="'+lSty+'">Time</label><div style="display:flex;gap:5px">'+timeBtns+'</div></div>';
   h += '</div>';
+
+  // ── Where the needle went, entered with the dose, not as a step later ──────
+  // Henrik, 2026-12-09: "the injection site must be entered at the same time, not
+  // like a weird step later." For an oil the site is chosen here, from the same
+  // body-image picker the Today row uses — one picker, one site model — and saved
+  // on the row. The wrap is always in the DOM so switching to a non-oil compound
+  // hides it in place (_piSiteSync) without a full redraw.
+  h += '<div id="pi-site-wrap">' + _piSiteWrapHtml(d) + '</div>';
 
   // ── One dose, or the run a mid-cycle user actually has to enter ────────────
   var oneSel = !d.isSeries;
@@ -525,6 +583,7 @@ function _piSetTier(t) {
   var cat = _piCat(t);
   _piDraft.compId = (cat[0] && cat[0].id) || '';
   _piDraft.unit = _piDefaultUnit(t);
+  _piDraft.site = null;   // a site belongs to an oil; a new tier starts without one
   var ex = document.getElementById('pi-overlay'); if (ex) ex.remove();
   var wrap = document.createElement('div'); wrap.innerHTML = _piHtml(); document.body.appendChild(wrap.firstChild);
 }
@@ -575,6 +634,7 @@ function _piToCacheRow(e, logged) {
   return { id: e.id, cycle_id: e.cycle_id, date: e.date, compound_id: e.compound_id,
            compound_name: e.compound_name, tier: e.tier, dose: e.dose, unit: e.unit,
            dot: e.dot || '#888', time_of_day: e.time_of_day || null, active: true,
+           site: (e.site === undefined ? null : e.site),
            logged: (logged === undefined) ? !!e.logged : !!logged, source: 'manual',
            logged_at: e.logged_at || null };
 }
@@ -607,6 +667,9 @@ async function savePastInjection() {
   // A volume on an oil with a known strength is converted to mg here; the record, the
   // row and the free-T curve are all in mg. Anything else is stored exactly as entered.
   var _stored = _piStoredDose(d);
+  // The site is written only for a compound that has one (an oil); a peptide or tablet
+  // leaves it null, the same rule _injSiteApplies enforces on the Today row.
+  var _site = _piSiteApplies(d) ? (d.site || null) : null;
   var logged = !!d.logged;
   // A run entered together is one run. The id lets a restore rebuild it as a group
   // rather than as N identical unrelated rows — the 2026-08-07 lesson, kept.
@@ -623,7 +686,7 @@ async function savePastInjection() {
     var body = { cycle_id: 'manual', date: dates[i], compound_id: compId, compound_name: name,
                  tier: tier, dose: _stored.dose, unit: _stored.unit,
                  dot: dot, time_of_day: (d.time || null), active: true, logged: logged,
-                 source: 'manual', series_id: seriesId,
+                 site: _site, source: 'manual', series_id: seriesId,
                  // WHEN it was taken, like a tick on Today writes: a dose dated today is
                  // stamped now, a past one on its own day at its slot's hour (midday with
                  // no slot). Editable from its row on Today. Nothing for a dose not taken.
