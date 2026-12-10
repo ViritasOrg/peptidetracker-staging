@@ -351,9 +351,11 @@ function _injSiteButton(dose){
 function _injSiteSub(row){
   var name=(typeof _tdName==='function')?_tdName(row.compound_name||row.compound_id,row.compound_id)
                                         :(row.compound_name||row.compound_id||'');
-  var amount=(row.dose||'')+(row.unit?' '+((typeof UNIT_LABELS!=='undefined'&&UNIT_LABELS[row.unit])||row.unit):'');
-  var ml=(typeof _todayDrawMl==='function')?_todayDrawMl(row):null;
-  return _esc(name)+(amount?' &middot; <b style="color:var(--text)">'+_esc(amount)+(ml?' &middot; '+ml+' ml':'')+'</b>':'')
+  // One dose renderer (tab-today.js): an oil reads "mg · ml" whichever unit it is stored
+  // in, so a dose logged by volume shows its mg here too.
+  var detail=(typeof _injDetailText==='function')?_injDetailText(row)
+    :((row.dose||'')+(row.unit?' '+((typeof UNIT_LABELS!=='undefined'&&UNIT_LABELS[row.unit])||row.unit):''));
+  return _esc(name)+(detail?' &middot; <b style="color:var(--text)">'+_esc(detail)+'</b>':'')
     +' &middot; '+_esc(row.date||'');
 }
 function _injSiteRefreshDose(){
