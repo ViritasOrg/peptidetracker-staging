@@ -22,3 +22,9 @@ Later the same day: "add all knowledge about the Synlab tests and prices as well
 > "I use the prod versions (of course) so most bug reports will always be from Prod, and yes you can only fix them in Stage, stop making a point of this all the time, it is frustrating and make you seem daft"
 
 Said after a session started in `peptidetracker` answered a prod screenshot (body-fat history rows shown as tape readings with "Neck null · Waist null") and ended by pointing out that a code fix would go through `peptidetracker-staging`, not that repo, instead of fixing it. The rule: a report from prod is the normal case; attach staging, fix, merge, and never remark on which repo is read-only or where fixes go.
+
+## The simple free-T model (2026-12-12)
+> "Replace the t-calc graph calculator with something more simple like this." … "I want the graph just it is fucked up atm and I think we should go to this simpler way of calculating free T still anchoring to blood tests when available and using population average for the age otherwise."
+
+Henrik supplied a Python reference (`simulate_free_t`: Bateman input, MCR 950 L/day, HPTA shutdown half-life 5 days, Vermeulen with constant SHBG, optional calibration anchor that solves MCR). It replaced the population-slope/offset model with HPTA dose-suppression, the T→SHBG β power law, GH/supplement SHBG suppression, the body-fat SHBG factor, the synthetic ±20/35% bands and the prior-dose warm start. This superseded the 2026-09-10 rule "the free-T model runs about 1.5× above Bhasin 2001; do not fix it".
+
