@@ -28,3 +28,5 @@ Said after a session started in `peptidetracker` answered a prod screenshot (bod
 
 Henrik supplied a Python reference (`simulate_free_t`: Bateman input, MCR 950 L/day, HPTA shutdown half-life 5 days, Vermeulen with constant SHBG, optional calibration anchor that solves MCR). It replaced the population-slope/offset model with HPTA dose-suppression, the T→SHBG β power law, GH/supplement SHBG suppression, the body-fat SHBG factor, the synthetic ±20/35% bands and the prior-dose warm start. This superseded the 2026-09-10 rule "the free-T model runs about 1.5× above Bhasin 2001; do not fix it".
 
+Same day, after switching from daily enanthate 62.5 mg to daily Nebido 87.5 mg on 28 Nov the curve fell (enanthate clears at 4.5 d, Nebido releases at the catalogue's 56 d). Asked whether to use the script's single ka 0.55/day for every ester instead (no dip): "No keep it, correct is always the goal". Per-compound documented release rates stay.
+
