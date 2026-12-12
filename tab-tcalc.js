@@ -1979,6 +1979,22 @@ function _tcAttrSeries(S, log) {
 function _tcShowAvg() {
   try { return localStorage.getItem('tc-avg-line') !== 'false'; } catch (e) { return true; }
 }
+
+// "Use population clearance" — OFF by default. When ON, _tcFreeTSeries does not solve MCR
+// from the on-cycle draws; the population value (TCALC_MCR_L_PER_DAY) stands. Henrik,
+// 2026-12-12: "use population averages for MCR until I get a few more blood tests done",
+// after one biotin-corruptible on-cycle draw solved an implausible ~1.8× clearance.
+function _tcUsePopMCR() {
+  try { return localStorage.getItem('tc-pop-mcr') === 'true'; } catch (e) { return false; }
+}
+function _tcToggleUsePopMCR(el) {
+  var v = el ? !!el.checked : !_tcUsePopMCR();
+  setData('tc-pop-mcr', v);
+  if (typeof pushPepSettingsToAgent === 'function') pushPepSettingsToAgent({ 'tc-pop-mcr': v });
+  // Redraw in place (the chart carries the tier badge, which flips measured↔partial) so
+  // the view does not jump — same as the other chart toggles.
+  _tcDrawManualChart('tc-main-chart', _tcCurveLog(), _tcChartZoom);
+}
 function _tcToggleAvgLine(el) {
   var v = el ? !!el.checked : !_tcShowAvg();
   setData('tc-avg-line', v);
@@ -2576,8 +2592,14 @@ function _tcFreeTSeries(sorted, hooks) {
   var _nmolPerMg = 1e6 / TCALC_T_MW;
 
   // Calibration anchor: the newest draw taken while dosing (exogenous input > 0).
+  // Henrik, 2026-12-12: when "Use population clearance" is on, the on-cycle draws do NOT
+  // solve MCR — the population value stands. A single on-cycle draw (and one of his was on
+  // 20 mg biotin, which reads testosterone falsely high and SHBG falsely low) solved an
+  // implausible ~1.8× clearance that dragged the curve down. "use population averages for
+  // MCR until I get a few more blood tests done". Off by default; see docs/t-calc-requirements.md.
   var _mcr = TCALC_MCR_L_PER_DAY, _calDate = null;
-  for (var _c0 = 0; _c0 < _bw.length && _tt0 > 0; _c0++) {
+  var _usePopMCR = (typeof _tcUsePopMCR === 'function') ? _tcUsePopMCR() : false;
+  for (var _c0 = 0; _c0 < _bw.length && _tt0 > 0 && !_usePopMCR; _c0++) {
     var _cd = _dayOf(_bw[_c0].date);
     if (_cd <= 0 || _cd > totalDays) continue;
     var _ct = _drawTT(_bw[_c0]);
@@ -5069,7 +5091,11 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
   // Warning badge for estimate tiers — a pill top-left of the plot so the user never
   // mistakes an age-default / no-SHBG curve for a bloodwork-calibrated result.
   if (_tier && _tier !== 'measured' && calFT) {
-    var _badge = (_tier === 'estimate') ? '⚠ ESTIMATE · NO BLOODWORK' : '⚠ EST · NO ON-CYCLE BLOODWORK';
+    // When the user has chosen population clearance, the draw IS present — it is being
+    // ignored on purpose — so the badge must not claim "no on-cycle bloodwork".
+    var _badge = (typeof _tcUsePopMCR === 'function' && _tcUsePopMCR())
+      ? '⚠ POPULATION CLEARANCE (BY CHOICE)'
+      : (_tier === 'estimate') ? '⚠ ESTIMATE · NO BLOODWORK' : '⚠ EST · NO ON-CYCLE BLOODWORK';
     ctx.font = 'bold 8px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'left';
     var _badgeW = (ctx.measureText(_badge).width || 0) + 10;
     var _bx = PAD.left + 2, _by = PAD.top + 2;
@@ -6219,6 +6245,13 @@ function buildTCalc() {
     html += '<label style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:0.6px;color:var(--muted2);cursor:pointer;margin-bottom:8px;user-select:none">' +
       '<input type="checkbox" ' + (_tcShowE2() ? 'checked' : '') + ' onchange="_tcToggleE2(this)" style="accent-color:#e879c9;width:13px;height:13px;cursor:pointer;margin:0"> ' +
       '<span style="color:#e879c9">■</span> SHOW ESTRADIOL (E2)' +
+      '</label>';
+    // Henrik, 2026-12-12: use the population clearance instead of solving it from too few
+    // (and biotin-corruptible) on-cycle draws. Off by default; the curve then rests on the
+    // textbook MCR and the badge reads "EST", not "measured".
+    html += '<label style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:0.6px;color:var(--muted2);cursor:pointer;margin-bottom:8px;user-select:none">' +
+      '<input type="checkbox" ' + (_tcUsePopMCR() ? 'checked' : '') + ' onchange="_tcToggleUsePopMCR(this)" style="accent-color:#d8a657;width:13px;height:13px;cursor:pointer;margin:0"> ' +
+      '<span style="color:#d8a657">■</span> USE POPULATION CLEARANCE (IGNORE MY ON-CYCLE DRAWS)' +
       '</label>';
     // ── ATTRIBUTION LEGEND ───────────────────────────────────────────────────
     // Only appears when more than one compound feeds the curve; with a single ester
