@@ -547,33 +547,25 @@ var _TC_T_FRACTION = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// FREE-T MODEL — ABSOLUTE, NOT SCALE-FITTED. Read this before changing it.
+// FREE-T MODEL — THE SIMPLE MODEL (Henrik, 2026-12-12: "go to this simpler way of
+// calculating free T still anchoring to blood tests when available and using population
+// average for the age otherwise"). It replaced the population-slope/offset model with
+// HPTA dose-suppression, T-driven SHBG and GH/supplement SHBG suppression.
 //
-// The curve is computed from physiology and calibrated by SOLVING for the user's
-// own baseline. It is never scaled to make a single lab value land on the line.
+//   input(t)  = Σ Bateman depot release, nmol testosterone/day (ester mass × T fraction,
+//               half-life and tmax from the backend PK catalogue)
+//   TT(t)     = TT0 · exp(−ln2·t / HPTA half-life)  +  input(t) / MCR
+//   FT(t)     = Vermeulen(TT(t), SHBG)            SHBG held constant
 //
-//   total[t]  = testosterone APPEARANCE RATE, mg/day  (ke * PkConc, integrates to
-//               the injected mass) + endogenous production P
-//   TT(t)     = TT_base * total[t] / P
-//   FT(t)     = Vermeulen(TT(t), SHBG(t))
-//
-// Testosterone's own elimination half-life is ~1 h, far faster than any depot's
-// release, so serum level tracks appearance rate and the SAME clearance applies to
-// endogenous and injected testosterone. That is what makes the ratio total/P the
-// whole story, and why no scale factor is needed.
-//
-// WHY THE OLD ARCHITECTURE FAILED (do not reintroduce it). It picked calFT so the
-// curve passed through one measured free T, and it invented an "endogenous baseline"
-// from the drug curve itself (the peak/trough mean, or total[today]). That slab set
-// the entire multiplier while meaning nothing physically, so the same protocol with
-// the same labs returned 435-15789 pmol/L depending only on how far into it you were.
-// Prod projected 8457 pmol/L for a protocol whose true plateau is ~1565, and its curve
-// missed the user's own measured baseline by 3x. Both directions, one cause.
-//
-// calFT_arr[t] is now just FT(t)/total[t] — the conversion from appearance rate to
-// free T at time t — kept so existing callers still render total[t]*calFT_arr[t].
-// It is NOT a fitted constant. Do not "restore" a calibration factor.
+// TT0: the newest blood test on or before the first injection; with none, the
+// POPULATION AVERAGE FOR THE USER'S AGE (backend free T by age band), converted to total T at their SHBG.
+// MCR: with a blood test taken while dosing, solved so the curve passes through the
+// newest one; otherwise TCALC_MCR_L_PER_DAY.
+// calFT_arr[t] = FT(t)/total[t], kept so callers still render total[t]*calFT_arr[t].
 // ─────────────────────────────────────────────────────────────────────────────
+var TCALC_MCR_L_PER_DAY          = 950;    // metabolic clearance of testosterone, L/day
+var TCALC_HPTA_SHUTDOWN_HL_DAYS  = 5;      // own production halves every 5 days once dosing starts
+var TCALC_T_MW                   = 288.42; // g/mol, unesterified testosterone
 
 // HPTA suppression: your own production is NOT a constant once you inject.
 // Exogenous androgen suppresses LH/FSH, so testicular output falls toward zero — at
@@ -2725,529 +2717,123 @@ function _tcFreeTSeries(sorted, hooks) {
     }
   }
 
-  // Calibrated pmol/L scale using settled peak/trough over the log window (not washout tail)
-  var _mftNum  = parseDec(_tcp.measuredFT)      || _tcDefaultFT(parseInt(_tcp.birthYear) || 0);
-  // True when the free-T level is an age-based population default rather than the
-  // user's own measured value — drives the confidence tier / warning band below.
-  var _ftIsDefault = !(parseDec(_tcp.measuredFT) > 0);
-  var _curDose = parseDec(_tcp.currentDoseMgWk) || 0;
+  // ── THE SIMPLE MODEL (Henrik, 2026-12-12). See the note above TCALC_MCR_L_PER_DAY. ──
+  //   exogenous TT(t) = appearance rate (nmol/day) / MCR (L/day)
+  //   endogenous TT(t) = TT0 · exp(−ln2 · t / HPTA half-life), t from the first injection
+  //   FT(t)            = Vermeulen(TT(t), SHBG)
+  // TT0 comes from a blood test taken before the first injection, else from the
+  // population free T for the user's age. With a blood test taken while dosing, MCR is
+  // solved so the curve passes through it; otherwise the population MCR is used.
   var _logDays = totalDays - washoutDays - 1;
-  var _midLog  = Math.max(0, Math.floor(_logDays / 2));
-  var _logPeak = 0, _logTrough = Infinity;
-  for (var _ls = _midLog; _ls <= _logDays; _ls++) {
-    if (total[_ls] > _logPeak)   _logPeak   = total[_ls];
-    if (total[_ls] < _logTrough) _logTrough = total[_ls];
-  }
-  if (_logPeak === 0) { for (var _ls2 = 0; _ls2 <= totalDays; _ls2++) if (total[_ls2] > _logPeak) _logPeak = total[_ls2]; }
-  if (_logTrough === Infinity) _logTrough = _logPeak;
-  var _logMean = (_logPeak + _logTrough) / 2 || _logPeak;
-  // Always compute absorbed totals — needed for both calFT and warm-start
-  var _totalAbsMg = 0;
-  sorted.forEach(function(e) { var _ci2 = _tcCompInfo(e.compId);
-    _totalAbsMg += parseDec(e.doseMg) * (_ci2.bioavailability || 1) * (_ci2.testosteroneFraction || 1); });
-  var _effMgWk = _logDays > 0 ? _totalAbsMg / _logDays * 7 : 0;
-
-  // NOTE: calFT is deliberately NOT fitted here. It used to be set to _mftNum/_logMean
-  // (or a dose-scaled variant) and then re-anchored, which is precisely the scale-fitting
-  // this model removed — it let any modelling error be absorbed into a constant. It is now
-  // assigned below purely as a "curve is in pmol/L" flag once the baseline has been solved.
-  var calFT = null;
-
-  // Unified calibration anchor: the reference time at which _mftNum (the measured or
-  // estimated free T) is taken to hold.  With an explicit bloodwork entry it is the draw
-  // date; with none it is "today" — the measured level describes the user now, and any
-  // injections planned after today must not rescale the historical curve.  Clamped into
-  // the plotted range so an all-future plan anchors at the start and an all-past log at
-  // the end.  This is what makes calFT immune to appended future injections in BOTH the
-  // bloodwork and no-bloodwork cases (previously only the bloodwork case was anchored,
-  // so a no-bloodwork schedule re-scaled — and its peak dropped — as injections grew).
-  // Anchor on the entry that actually carries a dated measurement (see _bwCal below) —
-  // the newest entry may be a partial one with no usable value.
-  //
-  // ⚠️ A DRAW DATED IN THE FUTURE CANNOT ANCHOR. TT_base is solved as
-  // TT_at_draw * P / total[anchorDay], so every injection scheduled BEFORE the anchor
-  // raises the divisor and scales the whole curve — today included — down. The comment
-  // below claims appended injections cannot move TT_base; that holds only for injections
-  // AFTER the anchor, and a future-dated draw puts newly planned doses before it. At a
-  // 1 Sep draw, extending a schedule from 13 Aug to 30 Sep dropped today's free T by
-  // 95 pmol/L purely by planning. A level cannot have been measured on a day that has
-  // not happened, so such an entry is not a measurement yet and is skipped here.
-  var _bwTodayKey = (function(){ var _n = new Date(); return _n.getFullYear() + '-' +
+  var _todayKey = (function(){ var _n = new Date(); return _n.getFullYear() + '-' +
     String(_n.getMonth() + 1).padStart(2, '0') + '-' + String(_n.getDate()).padStart(2, '0'); })();
-  var _bwUsable = (_tcBwEntries || []).filter(function(e){ return e && e.date && e.date <= _bwTodayKey; });
-  var _bwAnchorDate = null;
-  if (_bwUsable.length) {
-    for (var _ba = 0; _ba < _bwUsable.length; _ba++) {
-      var _bae = _bwUsable[_ba];
-      if (parseDec(_bae.free_t) > 0 || parseDec(_bae.total_t) > 0) { _bwAnchorDate = _bae.date; break; }
-    }
-    if (!_bwAnchorDate) _bwAnchorDate = _bwUsable[0].date || null;
+  // A draw dated in the future is not a measurement yet. Newest first.
+  var _bw = (_tcBwEntries || []).filter(function(e){ return e && e.date && e.date <= _todayKey; })
+    .slice().sort(function(a, b){ return a.date === b.date ? 0 : (b.date < a.date ? -1 : 1); });
+  var _dayOf = function(d){ return Math.round((new Date(d + 'T12:00:00') - firstDate) / 86400000); };
+  var _by = parseInt(_tcp.birthYear, 10) || 0;
+  var _age = _by > 0 ? (new Date().getFullYear() - _by) : 0;
+
+  // SHBG: newest measured value, else the profile field, else the age population value.
+  var _shbg = 0;
+  for (var _sb = 0; _sb < _bw.length && !(_shbg > 0); _sb++) _shbg = parseDec(_bw[_sb].shbg) || 0;
+  if (!(_shbg > 0)) _shbg = parseDec(_tcp.shbg) || 0;
+  if (!(_shbg > 0)) _shbg = _tcShbgBaselineForAge(_age);
+  if (!(_shbg > 0)) _shbg = 35;
+
+  // A draw's total T, in the units the curve runs on. Free T is what the curve shows,
+  // so a measured free T anchors (converted back at the SHBG the curve uses, so the
+  // curve passes through it exactly); a draw with only total T anchors on that.
+  var _drawTT = function(e){
+    var ft = parseDec(e.free_t) || 0;
+    if (ft > 0) return _tcInvVermeulenTT(ft, _shbg);
+    return parseDec(e.total_t) || 0;
+  };
+
+  // Start anchor: the newest draw on or before the first injection day.
+  var _tt0 = 0, _ft0 = 0, _baseSrc = 'population';
+  for (var _b0 = 0; _b0 < _bw.length; _b0++) {
+    if (_dayOf(_bw[_b0].date) > 0) continue;
+    var _t0 = _drawTT(_bw[_b0]);
+    if (_t0 > 0) { _tt0 = _t0; _baseSrc = 'bloodwork'; break; }
   }
-  // RESOLVE THE FREE-T SOURCE BEFORE CHOOSING THE ANCHOR DAY — the branch below keys on
-  // _ftIsDefault, and the population fallback that sets it used to run ~130 lines later.
-  // An undated reading therefore took the "no bloodwork at all" branch, whose anchor day
-  // depends on _logDays (the LAST injection), so appending future doses flipped the anchor
-  // between day 0 and today and swung the displayed level by ~800 pmol/L. The fallback is
-  // decided here, so the population case reaches the day-0 branch it is documented to take.
-  var _bwCal = null;
-  for (var _bi0 = 0; _bi0 < _bwUsable.length; _bi0++) {
-    var _c0 = _bwUsable[_bi0];
-    if (parseDec(_c0.free_t) > 0 || parseDec(_c0.total_t) > 0) { _bwCal = _c0; break; }
+  if (!(_tt0 > 0)) {
+    var _popFT = _tcDefaultFT(_by);
+    if (_popFT > 0) _tt0 = _tcInvVermeulenTT(_popFT, _shbg);
   }
-  var _bwFT   = _bwCal ? (parseDec(_bwCal.free_t)  || 0) : 0;
-  var _bwTT   = _bwCal ? (parseDec(_bwCal.total_t) || 0) : 0;
-  var _bwSHBG = _bwCal ? (parseDec(_bwCal.shbg)    || 0) : 0;
-  if (_bwFT > 0) { _mftNum = _bwFT; _ftIsDefault = false; }
-  var _mftUndated = !_ftIsDefault && !_bwCal;   // user's own number, no date anywhere
-  // NO DATED LAB -> POPULATION AVERAGE FOR THE USER'S AGE, clearly labelled an estimate.
-  // The curve is always drawn and always in pmol/L. What changes without a lab is the
-  // CONFIDENCE, not the unit and not whether a curve appears at all.
-  // A user's own free T typed in with no date still cannot anchor the curve — the anchor
-  // DAY sets the whole scale, and guessing it is what made a pre-cycle baseline get read
-  // as an accumulated mid-cycle level. So we fall back to the age-based population value,
-  // which is unambiguously an UNTREATED baseline and therefore anchors at day 0.
-  if ((_mftUndated || _ftIsDefault) && !(_bwFT > 0) && !(_bwTT > 0)) {
-    var _popFT = _tcDefaultFT(parseInt(_tcp.birthYear, 10) || 0);
-    if (_popFT > 0) { _mftNum = _popFT; _ftIsDefault = true; }
-  }
-  var _anchorDay, _anchorCutoffDate;
-  var _bwAnchorDay = _bwAnchorDate
-    ? Math.round((new Date(_bwAnchorDate + 'T12:00:00') - firstDate) / 86400000)
-    : null;
-  if (_bwAnchorDay !== null) {
-    // Bloodwork exists — anchor at the draw day, clamped into the plotted range.
-    //  • Draw dated BEFORE the first injection (a pre-cycle baseline — the normal case)
-    //    clamps to day 0, so the curve STARTS at the measured baseline free T and rises as
-    //    injections accumulate.  (Pinning it at "today" instead made the curve begin well
-    //    below baseline and only cross it days later — the reported "not plotted from 217".)
-    //  • Draw dated during/after the cycle anchors at its actual day.
-    // total[anchorDay] is immune to injections added after it (PkConc(dt<0)=0), so calFT
-    // stays fixed and the peak can only rise as injections are added.
-    _anchorDay = Math.max(0, Math.min(totalDays, _bwAnchorDay));
-    if (_anchorDay === _bwAnchorDay) {
-      _anchorCutoffDate = _bwAnchorDate;
-    } else {
-      var _adB = new Date(firstDate.getTime() + _anchorDay * 86400000);
-      _anchorCutoffDate = _adB.getFullYear() + '-' + String(_adB.getMonth() + 1).padStart(2, '0') + '-' + String(_adB.getDate()).padStart(2, '0');
-    }
-  } else if (_ftIsDefault) {
-    // Population average for the user's age. That describes an UNTREATED man, so it is a
-    // pre-cycle baseline by definition and anchors at day 0 — the curve starts there and
-    // the drug accumulates on top. Anchoring a population baseline at "today" would claim
-    // the user is at the untreated average despite whatever they have already injected.
-    _anchorDay = 0;
-    var _adP = new Date(firstDate.getTime());
-    _anchorCutoffDate = _adP.getFullYear() + '-' + String(_adP.getMonth() + 1).padStart(2, '0') + '-' + String(_adP.getDate()).padStart(2, '0');
-  } else {
-    // No bloodwork at all — anchor at "today" when it falls within the injection span
-    // (the measured/estimated level describes the user now), otherwise day 0 (an all-future
-    // plan) or, for a fully washed-out all-past log, day 0 as well.  total[0] is immune to
-    // every later injection, so calFT cannot move and the peak can only rise.
-    var _nowDayA = Math.round((Date.now() - firstDate.getTime()) / 86400000);
-    _anchorDay = (_nowDayA >= 0 && _nowDayA <= _logDays) ? _nowDayA : 0;
-    var _adD = new Date(firstDate.getTime() + _anchorDay * 86400000);
-    _anchorCutoffDate = _adD.getFullYear() + '-' + String(_adD.getMonth() + 1).padStart(2, '0') + '-' + String(_adD.getDate()).padStart(2, '0');
-  }
-  // Prior-protocol residual: if the user was already dosing before this log begins,
-  // that drug is still appearing. Modelled as a steady-state train of past injections,
-  // in the same absolute mg/day units. Only injections up to the anchor are used, so
-  // appending later ones cannot change the mix and shift the anchor.
-  if (_curDose > 0) {
-    var _wsFilterDate = _anchorCutoffDate;
-    var _wsSorted = _wsFilterDate ? sorted.filter(function(e){ return e.date <= _wsFilterDate; }) : sorted;
-    if (_wsSorted.length === 0) _wsSorted = sorted;
-    var _wsGroups = {}, _wsTotalAbsMg = 0;
-    _wsSorted.forEach(function(e) {
-      var _wsCd  = _tcCompInfo(e.compId);
-      var _wsAbs = parseDec(e.doseMg) * (_wsCd.bioavailability || 1) * (_wsCd.testosteroneFraction || 1);
-      _wsTotalAbsMg += _wsAbs;
-      _wsGroups[e.compId] = (_wsGroups[e.compId] || 0) + _wsAbs;
-    });
-    if (_wsTotalAbsMg > 0) {
-      Object.keys(_wsGroups).forEach(function(wsId) {
-        var wsCd    = _tcCompInfo(wsId);
-        var wsHl    = wsCd.halfLifeDays || 1;
-        var wsKe    = Math.LN2 / wsHl;
-        var wsKa    = _tcKa(wsHl, wsCd.tmaxDays);
-        var wsIv    = wsHl >= 20 ? 84 : wsHl >= 9 ? 14 : wsHl >= 3 ? 3.5 : 1;
-        var wsCompWk     = _curDose * (_wsGroups[wsId] / _wsTotalAbsMg);
-        var wsDosePerInj = wsCompWk * wsIv / 7 * (wsCd.bioavailability || 1) * (wsCd.testosteroneFraction || 1);
-        var wsLookback   = Math.ceil(wsHl * 10 / wsIv);
-        for (var _wsk = 1; _wsk <= wsLookback; _wsk++) {
-          var _wsDt = _wsk * wsIv;
-          var _wsArr = _bcArr(wsId);
-          for (var _wst = 0; _wst <= totalDays; _wst++) {
-            // The residual is THIS compound still appearing from before the log began,
-            // so it is attributed to it rather than left as an unexplained remainder.
-            var _wsInc = wsKe * _tcPkConc(wsDosePerInj, wsKa, wsKe, _wst + _wsDt);
-            total[_wst] += _wsInc;
-            _wsArr[_wst] += _wsInc;
-          }
-        }
-      });
-    }
+  _ft0 = _tt0 > 0 ? (_tcVermeulenFT(_tt0, _shbg) || 0) : 0;
+
+  var _kH = Math.LN2 / TCALC_HPTA_SHUTDOWN_HL_DAYS;
+  var _endogTT = function(t){ return _tt0 * Math.exp(-_kH * Math.max(0, t)); };
+  var _nmolPerMg = 1e6 / TCALC_T_MW;
+
+  // Calibration anchor: the newest draw taken while dosing (exogenous input > 0).
+  var _mcr = TCALC_MCR_L_PER_DAY, _calDate = null;
+  for (var _c0 = 0; _c0 < _bw.length && _tt0 > 0; _c0++) {
+    var _cd = _dayOf(_bw[_c0].date);
+    if (_cd <= 0 || _cd > totalDays) continue;
+    var _ct = _drawTT(_bw[_c0]);
+    if (!(_ct > 0)) continue;
+    var _cin = total[_cd] * _nmolPerMg;          // nmol/day appearing at the draw
+    var _cneed = _ct - _endogTT(_cd);
+    if (_cin > 0 && _cneed > 0) { _mcr = _cin / _cneed; _calDate = _bw[_c0].date; }
+    break;   // only the newest dosing-period draw anchors
   }
 
-  // ENDOGENOUS PRODUCTION — a real, constant appearance rate, in the same mg/day units.
-  // This replaces the old "_p2Baseline" slab, which was carved out of the drug curve
-  // itself (its peak/trough mean, or total[today]) and therefore had no physical meaning
-  // while setting the entire multiplier. total[] is now drug + own production throughout.
-  var _endogP = TCALC_ENDOG_T_MGD > 0 ? TCALC_ENDOG_T_MGD : 0;
+  // total[] becomes exogenous + endogenous in mg/day-equivalents, so that
+  // byComp[] + endog[] still add up to total[] and TT(t) = total[t] · nmolPerMg / MCR.
   var endog = new Float64Array(totalDays + 1);
-  if (_endogP > 0) {
-    for (var _ep = 0; _ep <= totalDays; _ep++) {
-      // Kept, not just added: without it the per-compound lines would not sum to the
-      // total and the chart would contradict itself.
-      endog[_ep] = _tcEndogAt(total[_ep], _endogP);
-      total[_ep] += endog[_ep];
-      if (hasPkBand) {
-        totalLo[_ep] += _tcEndogAt(totalLo[_ep], _endogP);
-        totalHi[_ep] += _tcEndogAt(totalHi[_ep], _endogP);
-      }
-    }
+  var _mgdPerTT = _mcr / _nmolPerMg;
+  for (var _ep = 0; _ep <= totalDays; _ep++) {
+    endog[_ep] = _endogTT(_ep) * _mgdPerTT;
+    total[_ep] += endog[_ep];
   }
+  var _ttAt = function(t){ return total[t] * _nmolPerMg / _mcr; };
 
-  // ── SOLVE for the user's own baseline. Nothing is scaled to fit a lab value. ──
-  // At the draw the model already knows the appearance rate total[anchorDay] (drug +
-  // endogenous). The lab tells us the level THERE. Since TT scales with appearance rate,
-  //     TT_base = TT_at_draw * P / total[anchorDay]
-  // recovers the user's unmedicated total T — solving out whatever drug was on board.
-  // A pre-cycle draw (total[anchor] == P) returns the measurement unchanged; a mid-cycle
-  // draw is corrected for the drug present. Injections after the anchor contribute 0
-  // there (PkConc(dt<0)=0), so appending them cannot move TT_base — the calFT-anchor
-  // invariant now holds structurally instead of by construction.
-  var _anchRate = (_anchorDay >= 0 && _anchorDay <= totalDays) ? total[_anchorDay] : _endogP;
-  if (!(_anchRate > 0)) _anchRate = _endogP || 1;
-  var _shbgMeas0 = parseDec(_tcp.shbg) || 0;
-  var _ttMeas0   = parseDec(_tcp.totalT) || 0;
-  // Total T at the draw: measured if we have it, else inferred from the measured free T
-  // and the SHBG that applied at the draw (Vermeulen inverse).
-  //
-  // PRECEDENCE: a MEASURED free T wins over the measured total T. Free T is the quantity
-  // this chart plots, and a direct free-T assay and a Vermeulen value calculated from
-  // total T + SHBG routinely disagree — for one real user, lab free T 217 pmol/L against
-  // Vermeulen(17 nmol/L, SHBG 45) = 332, a 1.5x gap. Anchoring on total T would draw a
-  // curve that visibly misses the user's own free-T result and looks broken. So we invert
-  // the measured free T through Vermeulen to get the total T consistent WITH IT, and use
-  // the measured total T only when no free T was recorded. The discrepancy is reported
-  // rather than hidden (see _bfAnnot / tier), never silently averaged away.
-  // ── CALIBRATION NEEDS A DATE. Do not guess when a reading was taken. ──
-  // TT_base is solved as TT_at_draw * P/total[anchorDay], so the anchor DAY is load
-  // bearing: the same number means very different things on day 0 and on day 200. An
-  // undated value used to default to "today", so a PRE-CYCLE baseline typed in by someone
-  // already weeks into a protocol was treated as their accumulated level and the whole
-  // projection was scaled down to fit it.
-  // A value typed into the T-Calc profile carries no date and therefore cannot calibrate;
-  // only a bloodwork entry (which does) can. The age-based population default is exempt:
-  // it is not a measurement of this user at an unknown time, it is an explicit estimate
-  // for "now", already surfaced as the 'estimate' tier with a wide band.
-  // _bwCal / _bwFT / _bwTT / _bwSHBG and the population fallback are resolved UP BY THE
-  // ANCHOR BLOCK — the anchor branch keys on _ftIsDefault, so deciding it here left the
-  // undated case anchoring off _logDays and re-scaling as future doses were appended.
-  // READ THE CALIBRATING ENTRY ITSELF — not the _tcp mirrors.
-  // _ftIsDefault is derived from _tcp.measuredFT alone, and _tcFetchBwEntries only mirrors
-  // free_t/total_t/shbg when the NEWEST entry happens to carry them. So a dated draw with a
-  // total T but no free T (a perfectly normal TRT panel) left _ftIsDefault true, and the
-  // fallback then REPLACED the user's measured value with the age population average.
-  // The result: bloodwork entered, bloodwork ignored, and a chart captioned
-  // "ESTIMATE - NO BLOODWORK" over it. The values come from _bwCal, the entry already
-  // selected as the one carrying a dated measurement.
-  if (_bwSHBG > 0) _shbgMeas0 = _bwSHBG;
-  var _shbgForInv = _shbgMeas0 > 0 ? _shbgMeas0 : _tcShbgBaselineForAge(
-    (parseInt(_tcp.birthYear, 10) > 0) ? (new Date().getFullYear() - parseInt(_tcp.birthYear, 10)) : 0);
-  // Inverting free T needs SOME SHBG. With no measurement and no population table (no age
-  // on file, or the backend reference not loaded) fall back to a mid adult-male value, so
-  // the curve is still computed in pmol/L rather than silently degrading to raw mg/day —
-  // which is what callers plotted when this returned 0. The tier still reports the
-  // uncertainty; it must not change the UNITS of the answer.
-  if (!(_shbgForInv > 0)) _shbgForInv = 35;
-  var _ttAtDraw = null;
-  // A measured total T from the dated draw is used directly. Inverting a free T the user
-  // did not provide - worst of all a POPULATION free T - to guess a total they actually
-  // measured is strictly worse than reading the number they gave us.
-  if (_bwTT > 0 && !(_bwFT > 0)) _ttAtDraw = _bwTT;
-  if (!(_ttAtDraw > 0) && _mftNum > 0 && _shbgForInv > 0) _ttAtDraw = _tcInvVermeulenTT(_mftNum, _shbgForInv);
-  if (!(_ttAtDraw > 0) && _ttMeas0 > 0) _ttAtDraw = _ttMeas0;
-  // THE SLOPE IS THE SCIENCE; THE OFFSET IS THE PERSON. See TCALC_TT_PER_MGD above for
-  // why the slope is no longer taken from the user's own baseline.
-  var _ttSlope  = _tcTtPerMgd();
-  var _ttOffset = (_ttAtDraw > 0) ? (_ttAtDraw - _ttSlope * _anchRate) : 0;
-  // Total T at any time. The single place the conversion lives. Monotonic in appearance
-  // rate by construction, and floored at 0 so a large negative offset cannot go through.
-  var _ttAt = function(t) { return Math.max(0, _ttSlope * total[t] + _ttOffset); };
-
-  // calFT is retained ONLY as "is the curve expressed in pmol/L" for existing callers and
-  // for the unit label. It is no longer a fitted scale factor and nothing multiplies by it.
-  // Keyed on HAVING a dated measurement: the curve is computable in pmol/L whenever the
-  // anchor exists, whatever level it solves to.
-  calFT = (_ttAtDraw > 0) ? 1 : null;
-  var _calFTPkLo = calFT, _calFTPkHi = calFT;
+  var calFT = _tt0 > 0 ? 1 : null;
   if (hooks.calFT) hooks.calFT(calFT);
-  var scale     = calFT || 1;
-  // ALWAYS pmol/L. There is no other unit and there must never be one — see the
-  // "NEVER SWITCH UNITS" rule in CLAUDE.md. A curve that silently became mg/day when it
-  // could not calibrate was never a requested feature; it rendered a y-axis of 0-35 where
-  // the user expected 217+ and read as a broken chart.
+  var scale = 1;
   var unitLabel = 'pmol/L';
-
-  // Time-varying SHBG → free-T model.  Two drivers, both anchored at the bloodwork draw so the
-  // curve passes exactly through the measured free T / SHBG (no double-counting):
-  //   1. SHBG-suppressing compounds & supplements (GH peptides, Boron): dose-scaled ramp
-  //      SHBG ×= ∏_i (1 − asym_i × (1 − e^(−t/halfTime_i))), asym_i = effMaxSupp(dailyDose_i)
-  //      so lowering a dose relaxes SHBG back up over halfTime (no all-or-nothing switch).
-  //   2. Testosterone's OWN dose-dependent SHBG suppression: SHBG scales as a power law of the
-  //      modelled (lagged) T level relative to the draw — SHBG(t)/SHBG_draw = (T_lag(t)/T_lag_draw)^(−β).
-  //      This is the dominant driver on a TRT/enhanced schedule and the main source of drift
-  //      between blood tests. A β-uncertainty band (0.15–0.40 around 0.25) is drawn: it pinches
-  //      to zero width at the draw (calibrated there) and widens away from it.
-  var calFT_arr = null, _calFTlo = null, _calFThi = null;
-  var _ghAnnot  = '';
-  var _betaAnnot = '';
-  var _bfAnnot = '';
-  var _shbgMeas = parseDec(_tcp.shbg)   || 0;
-  var _ttMeas   = parseDec(_tcp.totalT) || 0;
-  var _tcAge    = (parseInt(_tcp.birthYear, 10) > 0) ? (new Date().getFullYear() - parseInt(_tcp.birthYear, 10)) : 0;
-  // Confidence tier from DATA availability (not from whether the model ran):
-  //   measured : total-T + SHBG bloodwork    → full model incl. T-driven β, β-band
-  //   partial  : only a measured free T        → GH/Boron suppression on a population SHBG base
-  //   estimate : no bloodwork (age-default FT) → same, wide band
-  // 'estimate' means NO DATED BLOODWORK AT ALL. It must be decided by whether a calibrating
-  // entry exists (_bwCal), never by whether that entry happened to include a free T -
-  // claiming "NO BLOODWORK" to a user who just entered some is the bug this fixes.
-  var _tier = (_shbgMeas > 0 && _ttMeas > 0) ? 'measured'
-            : (_bwCal ? 'partial' : (_ftIsDefault ? 'estimate' : 'partial'));
-  // Baseline SHBG: measured when present, else a population value for the user's age. The
-  // SHBG suppression model runs whenever we have one — so GH/Boron move the curve even with
-  // no bloodwork (population averages) or only a partial / mid-cycle test.
-  var _popShbg = (_shbgMeas > 0) ? 0 : _tcShbgBaselineForAge(_tcAge);
-  // Personalise the population SHBG baseline by the user's own body-fat % (adiposity
-  // lowers SHBG). Only when there's no measured SHBG — a real lab always wins.
-  if (_popShbg > 0) {
-    var _bfPct = (typeof _latestBodyFat === 'function') ? _latestBodyFat() : null;
-    if (_bfPct != null && _bfPct > 0) {
-      var _bfSex = (typeof localStorage !== 'undefined' && localStorage.getItem('user_sex')) || 'male';
-      var _bfFac = _tcShbgBodyFatFactor(_bfPct, _bfSex);
-      if (_bfFac && _bfFac !== 1) {
-        _popShbg = _popShbg * _bfFac;
-        _bfAnnot = 'SHBG est · ' + Math.round(_bfPct) + '% BF';
-      }
-    }
-  }
-  if (calFT && (_shbgMeas > 0 || _popShbg > 0)) {
-      // SHBG anchor day: the bloodwork draw if entered, else the free-T calibration anchor.
-      // Uses the SAME today-or-earlier filter as the free-T anchor (_bwUsable). Reading
-      // _tcBwEntries[0] raw meant a future-dated draw still pinned SHBG at a day whose
-      // modelled T level grows as you plan doses before it — the residual rescaling that
-      // survived the free-T anchor fix (21 pmol/L on the reproduction case).
-      var _bwEntry = _bwUsable.length ? _bwUsable[0] : null;
-      var _bwDate = _bwEntry ? _bwEntry.date : null;
-      var _shbgRefDay = _bwDate
-        ? Math.round((new Date(_bwDate + 'T12:00:00') - firstDate) / 86400000)
-        : _anchorDay;
-      _shbgRefDay = Math.max(0, Math.min(totalDays, _shbgRefDay || 0));
-      // Doses that were ACTIVE AT THE DRAW, snapshotted when the bloodwork was saved.
-      // Keyed by compound id → dailyDose (in its doseResponse unit). Present only for
-      // draws recorded after this feature shipped; absent → we fall back to today's dose.
-      var _snapMap = null;
-      if (_bwEntry && Array.isArray(_bwEntry.suppressors) && _bwEntry.suppressors.length) {
-        _snapMap = {};
-        _bwEntry.suppressors.forEach(function(s){ if (s && s.id != null) _snapMap[s.id] = s.dailyDose; });
-      }
-
-      // Each suppressor carries TWO asymptotes: asymSnap (dose active at the draw) and
-      // asymCur (today's dose). Suppression follows a two-segment first-order relaxation —
-      // it ramps toward asymSnap up to the draw, then relaxes toward asymCur afterwards.
-      // This keeps SHBG(draw) fixed (so the inferred baseline no longer moves when the
-      // user changes a dose today) while the forward curve still tracks the new dose.
-      var _ghParams = [];
-      _tcGhStack.forEach(function(gh) {
-        var _ghStart = gh.startDateStr ? new Date(gh.startDateStr + 'T12:00:00') : null;
-        if (!_ghStart) return;
-        var _dr      = gh.interactions.shbg.doseResponse;
-        var _fixed   = gh.interactions.shbg.maxSuppression;
-        var _asymCur = _tcEffMaxSupp(_dr, gh.dailyDose);
-        if (_asymCur == null) _asymCur = _fixed;
-        // asymSnap null → single-segment current-dose ramp (legacy behaviour) unless the
-        // compound is explicitly recorded in the draw snapshot.
-        var _asymSnap = null;
-        if (_snapMap && Object.prototype.hasOwnProperty.call(_snapMap, gh.pepId)) {
-          _asymSnap = _tcEffMaxSupp(_dr, _snapMap[gh.pepId]);
-          if (_asymSnap == null) _asymSnap = _fixed;
-        }
-        _ghParams.push({
-          ghDay0:   Math.round((_ghStart - firstDate) / 86400000),
-          drawDay:  _shbgRefDay,
-          asymCur:  _asymCur,
-          asymSnap: _asymSnap,
-          halfTime: gh.interactions.shbg.halfTimeDays
-        });
-      });
-      var _suppAt = function(gp, day) {
-        if (day <= gp.ghDay0) return 0;
-        // No draw snapshot, or compound started at/after the draw → single current-dose ramp.
-        if (gp.asymSnap == null || gp.ghDay0 >= gp.drawDay) {
-          return gp.asymCur * (1 - Math.exp(-(day - gp.ghDay0) / gp.halfTime));
-        }
-        // Snapshot segment: dose active at the draw, from start → draw.
-        if (day <= gp.drawDay) {
-          return gp.asymSnap * (1 - Math.exp(-(day - gp.ghDay0) / gp.halfTime));
-        }
-        // Post-draw: relax from the level reached at the draw toward today's asymptote.
-        // For supplements like Boron (pepId starts with 'supp_'), if the current dose is
-        // within 10% of what was active at the draw, stabilize SHBG at the draw-level —
-        // don't let it keep tracking toward asymCur and re-apply suppression beyond what the
-        // blood test actually measured. Compounds (GH peptides etc.) keep their normal
-        // dose-tracking behavior so different doses produce different curves.
-        var _stablePostDraw = false;
-        if (gp.asymSnap != null &&
-            String(gp.pepId || '').indexOf('supp_') === 0 &&
-            Math.abs(gp.asymCur - gp.asymSnap) / Math.max(gp.asymCur, gp.asymSnap, 0.01) < 0.10) {
-          _stablePostDraw = true;
-        }
-        var suppDraw = gp.asymSnap * (1 - Math.exp(-(gp.drawDay - gp.ghDay0) / gp.halfTime));
-        if (_stablePostDraw) {
-          return suppDraw;  // stay at the draw level — boron's effect is stable, don't re-apply
-        }
-        return gp.asymCur + (suppDraw - gp.asymCur) * Math.exp(-(day - gp.drawDay) / gp.halfTime);
-      };
-      var _ghProd = function(day) {
-        var p = 1;
-        _ghParams.forEach(function(gp) { p *= (1 - _suppAt(gp, day)); });
-        return p;
-      };
-      var _prodRef = _ghProd(_shbgRefDay);
-      // Unsuppressed baseline SHBG + the SHBG value at the anchor.
-      //  • measured : back it out of the measured draw (fixed by the snapshot).
-      //  • population: the age baseline IS the unsuppressed value; suppress it to get the anchor.
-      var _shbgBase, _shbgBw;
-      if (_shbgMeas > 0) {
-        _shbgBw = _shbgMeas;
-        _shbgBase = (_prodRef > 0.05) ? _shbgBw / _prodRef : _shbgBw;
-      } else {
-        _shbgBase = _popShbg;
-        _shbgBw = _shbgBase * _prodRef;
-      }
-      // Total T: measured, else inferred from the free-T anchor + baseline SHBG (Vermeulen inverse).
-      var _ttNum = _ttMeas > 0 ? _ttMeas : _tcInvVermeulenTT(_mftNum, _shbgBw);
-      var _vermBw = (_ttNum > 0 && _shbgBw > 0) ? _tcVermeulenFT(_ttNum, _shbgBw) : null;
-      if (_vermBw) {
-      // Lagged testosterone level: EMA of the modelled accumulation (SHBG responds over weeks).
-      var _tlag = new Float64Array(totalDays + 1);
-      var _alpha = 1 - Math.exp(-1 / TCALC_TSHBG_LAG_DAYS);
-      _tlag[0] = total[0];
-      for (var _li = 1; _li <= totalDays; _li++) _tlag[_li] = _tlag[_li - 1] + (total[_li] - _tlag[_li - 1]) * _alpha;
-      var _tlagRef = _tlag[_shbgRefDay] || _tlag[0] || 1;   // appearance rate at the draw
-      var _tFactor = function(day, beta) {
-        var r = (_tlag[day] || _tlagRef) / _tlagRef;
-        if (r <= 0) return 1;
-        var f = Math.pow(r, -beta);
-        return Math.max(0.35, Math.min(1.30, f));  // physiological clamp: ≤65% drop, ≤30% rise
-      };
-      // Testosterone's OWN dose-dependent SHBG suppression (the β power-law) is only trustworthy
-      // with a MEASURED total T. In the population tiers we apply the GH/Boron (dose-driven)
-      // suppression alone — so with no suppressors the curve stays flat at the anchor, and with
-      // GH/Boron it shows their effect, without inventing a T-driven swing we can't support.
-      var _useBeta = (_tier === 'measured');
-      // Total T at the calibration anchor corresponds to total[_shbgRefDay] of modelled
-      // drug. Everywhere else the modelled amount says how far above or below that the
-      // user is, so total T must MOVE with it — pinning it at the anchor and only varying
-      // SHBG made free T strictly proportional to dose, which (with the linearised
-      // binding equation, fixed the same day) is what made a cycle projection read low.
-      // FREE T, COMPUTED — not scaled. TT(t) = TT_base * total[t]/P, then Vermeulen.
-      // Callers render total[t]*arr[t], so arr[t] = FT(t)/total[t]: the conversion from
-      // appearance rate to free T at time t. There is no fitted constant anywhere here.
-      var _mkArr = function(beta) {
-        var arr = new Float64Array(totalDays + 1);
-        for (var t = 0; t <= totalDays; t++) {
-          var _tf = _useBeta ? _tFactor(t, beta) : 1;
-          var _shbgT = Math.max(1, _shbgBase * _ghProd(t) * _tf);
-          var _ttT = _ttAt(t);
-          var _vermT = _tcVermeulenFT(_ttT, _shbgT);
-          arr[t] = (total[t] > 0 && _vermT > 0) ? _vermT / total[t] : 0;
-        }
-        return arr;
-      };
-      // Personalise β from the user's own blood tests; fall back to the population default.
-      var _betaFit = _tcFitBeta(_tcBwEntries);
-      var _betaC  = _betaFit ? _betaFit.beta : TCALC_TSHBG_BETA;
-      var _betaLo = _betaFit ? _betaFit.lo   : TCALC_TSHBG_BETA_LO;
-      var _betaHi = _betaFit ? _betaFit.hi   : TCALC_TSHBG_BETA_HI;
-      // β is testosterone's own SHBG-suppression exponent. Fitting it needs ≥2 (total-T,
-      // SHBG) labs at different T levels, so with one draw we show the population value and
-      // tell the user what unlocks a personal fit — it does NOT mean their bloodwork is unused.
-      _betaAnnot = _betaFit ? ('β ' + _betaC.toFixed(2) + ' · ' + _betaFit.n + ' labs')
-                            : ('β ' + TCALC_TSHBG_BETA.toFixed(2) + ' · population · add a 2nd lab');
-
-      calFT_arr = _mkArr(_betaC);
-      if (_tier === 'measured') {
-        _calFTlo = _mkArr(_betaLo);
-        _calFThi = _mkArr(_betaHi);
-      } else {
-        // Population tiers: a wide symmetric band reflecting the estimate's uncertainty,
-        // drawn around the (suppression-aware) central curve.
-        var _frac = (_tier === 'estimate') ? 0.35 : 0.20;
-        _calFTlo = new Float64Array(totalDays + 1);
-        _calFThi = new Float64Array(totalDays + 1);
-        for (var _bi = 0; _bi <= totalDays; _bi++) {
-          _calFTlo[_bi] = calFT_arr[_bi] * (1 - _frac);
-          _calFThi[_bi] = calFT_arr[_bi] * (1 + _frac);
-        }
-      }
-      if (hooks.shbg) hooks.shbg({ calFT: calFT, arr: calFT_arr, lo: _calFTlo, hi: _calFThi, refDay: _shbgRefDay, total: total, beta: _betaC, personalized: !!_betaFit, tier: _tier });
-
-      // Modelled SHBG change at "now" vs the anchor, for the chart annotation.
-      var _nowDay = Math.max(0, Math.min(totalDays, Math.round((Date.now() - firstDate.getTime()) / 86400000)));
-      var _shbgNow = _shbgBase * _ghProd(_nowDay) * (_useBeta ? _tFactor(_nowDay, _betaC) : 1);
-      var _shbgAnchor = _shbgBase * _ghProd(_shbgRefDay);
-      var _shbgDelta = _shbgAnchor > 0 ? (_shbgNow / _shbgAnchor - 1) : 0;
-      if (Math.abs(_shbgDelta) > 0.01) _ghAnnot = 'SHBG ' + (_shbgDelta < 0 ? '−' : '+') + Math.round(Math.abs(_shbgDelta) * 100) + '%';
-      }
-  }
-
-  // If the SHBG model could not run (no measured SHBG and no population baseline — e.g. no
-  // age on file), still render the estimate with a synthetic wide band so it's never blank.
-  // Fallback when the SHBG model could not run (no measured SHBG and no population
-  // baseline). Free T is still COMPUTED — Vermeulen at a fixed SHBG — never left as the
-  // raw appearance rate. Before this, callers that read total[t]*calFT_arr[t] fell back to
-  // scale=1 and plotted mg/day as if it were pmol/L (the Blood-Levels free-T line read 6.5).
-  if (!calFT_arr && _ttAtDraw > 0 && _endogP > 0) {
-    var _fbShbg = _shbgMeas0 > 0 ? _shbgMeas0 : _tcShbgBaselineForAge(
-      (parseInt(_tcp.birthYear, 10) > 0) ? (new Date().getFullYear() - parseInt(_tcp.birthYear, 10)) : 0);
-    if (!(_fbShbg > 0)) _fbShbg = 35;
-    var _estFrac = (_tier === 'estimate') ? 0.35 : 0.20;
+  var calFT_arr = null;
+  // PK band (half-life range): totalLo/Hi stay in mg/day like total[]; ftLo/ftHi are
+  // the same band in pmol/L, which is what the chart draws.
+  var ftLo = null, ftHi = null;
+  if (calFT) {
     calFT_arr = new Float64Array(totalDays + 1);
-    _calFTlo  = new Float64Array(totalDays + 1);
-    _calFThi  = new Float64Array(totalDays + 1);
-    for (var _et = 0; _et <= totalDays; _et++) {
-      var _fbT = _tcVermeulenFT(_ttAt(_et), _fbShbg);
-      var _fbA = (total[_et] > 0 && _fbT > 0) ? _fbT / total[_et] : 0;
-      calFT_arr[_et] = _fbA;
-      _calFTlo[_et]  = _fbA * (1 - _estFrac);
-      _calFThi[_et]  = _fbA * (1 + _estFrac);
+    for (var _t = 0; _t <= totalDays; _t++) {
+      var _ft = _tcVermeulenFT(_ttAt(_t), _shbg) || 0;
+      calFT_arr[_t] = total[_t] > 0 ? _ft / total[_t] : 0;
+    }
+    if (hasPkBand) {
+      ftLo = new Float64Array(totalDays + 1);
+      ftHi = new Float64Array(totalDays + 1);
+      for (var _tb = 0; _tb <= totalDays; _tb++) {
+        var _eTT = _endogTT(_tb);
+        totalLo[_tb] += endog[_tb]; totalHi[_tb] += endog[_tb];
+        var _lo = _tcVermeulenFT(totalLo[_tb] * _nmolPerMg / _mcr, _shbg) || 0;
+        var _hi = _tcVermeulenFT(totalHi[_tb] * _nmolPerMg / _mcr, _shbg) || 0;
+        ftLo[_tb] = Math.min(_lo, _hi);
+        ftHi[_tb] = Math.max(_lo, _hi);
+      }
     }
   }
-
-  // NO ANCHOR NORMALISATION. The curve already passes through the measurement because
-  // TT_base was solved from it — re-scaling here would reintroduce exactly the fitted
-  // constant this rewrite removed, and would silently absorb any modelling error into it.
-  // If the curve misses the lab, the MODEL is wrong and must be fixed, not rescaled.
-
-  // Test hook: the displayed free-T value at the first plotted day (day 0).  With a
-  // pre-cycle baseline anchor this must equal the measured baseline, i.e. the curve
-  // starts at the baseline and rises — not below it.
-  if (hooks.start) hooks.start(total[0] * (calFT_arr ? calFT_arr[0] : scale));
-  // Estradiol prediction off the SAME modelled total-T curve (_ttAt). One pharmacology,
-  // never a second model. Null until /systemic-interactions → estradiolModel has loaded.
-  var _e2 = (typeof _tcE2Series === 'function')
+  // measured = calibrated to a draw taken while dosing; partial = start from your own
+  // pre-dose draw but population clearance; estimate = population start and clearance.
+  var _tier = _calDate ? 'measured' : (_baseSrc === 'bloodwork' ? 'partial' : 'estimate');
+  if (hooks.shbg) hooks.shbg({ calFT: calFT, arr: calFT_arr, lo: null, hi: null, refDay: 0, total: total,
+                               tier: _tier, shbg: _shbg, mcr: _mcr });
+  if (hooks.start) hooks.start(calFT_arr ? total[0] * calFT_arr[0] : total[0]);
+  var _e2 = (typeof _tcE2Series === 'function' && calFT)
     ? _tcE2Series(_ttAt, totalDays, _tcBwEntries, _tcAiMgPerDay(sorted, 14))
     : null;
   return { firstDate: firstDate, totalDays: totalDays, logDays: _logDays, total: total, calFT: calFT, scale: scale,
            e2: _e2,
-           totalLo: totalLo, totalHi: totalHi, hasPkBand: hasPkBand,
-           calFTPkLo: _calFTPkLo, calFTPkHi: _calFTPkHi,
-           calFT_arr: calFT_arr, calFTlo: _calFTlo, calFThi: _calFThi, unitLabel: unitLabel,
+           totalLo: totalLo, totalHi: totalHi, hasPkBand: hasPkBand, ftLo: ftLo, ftHi: ftHi,
+           calFTPkLo: 1, calFTPkHi: 1,
+           calFT_arr: calFT_arr, calFTlo: null, calFThi: null, unitLabel: unitLabel,
            byComp: byComp, endog: endog,
-           measuredFT: _mftNum, ghAnnot: _ghAnnot, betaAnnot: _betaAnnot, bfAnnot: _bfAnnot, tier: _tier, sorted: sorted };
+           measuredFT: _ft0, ghAnnot: '', betaAnnot: '', bfAnnot: '', tier: _tier, sorted: sorted,
+           shbg: _shbg, mcr: _mcr, calDate: _calDate, baselineSource: _baseSrc, ttAt: _ttAt };
 }
 
 // ── ESTER TRANSITION SOLVER ──────────────────────────────────────────────────
@@ -5271,7 +4857,7 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
   var firstDate = _S.firstDate, totalDays = _S.totalDays, logDays = _S.logDays, total = _S.total, calFT = _S.calFT, scale = _S.scale,
       calFT_arr = _S.calFT_arr, _calFTlo = _S.calFTlo, _calFThi = _S.calFThi, unitLabel = _S.unitLabel,
       _mftNum = _S.measuredFT, _ghAnnot = _S.ghAnnot, _betaAnnot = _S.betaAnnot, _bfAnnot = _S.bfAnnot, _tier = _S.tier;
-  var _pkLo = _S.totalLo, _pkHi = _S.totalHi, _hasPkBand = _S.hasPkBand,
+  var _pkLo = _S.ftLo, _pkHi = _S.ftHi, _hasPkBand = _S.hasPkBand && !!_S.ftLo,
       _pkLoCal = _S.calFTPkLo, _pkHiCal = _S.calFTPkHi;
   // Cache the per-day free-T EXACTLY as this chart displays it, so saving to T-History
   // stores verbatim what the user sees — no separate re-derivation, no divergence, no
@@ -5675,7 +5261,7 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
   // Warning badge for estimate tiers — a pill top-left of the plot so the user never
   // mistakes an age-default / no-SHBG curve for a bloodwork-calibrated result.
   if (_tier && _tier !== 'measured' && calFT) {
-    var _badge = (_tier === 'estimate') ? '⚠ ESTIMATE · NO BLOODWORK' : '⚠ EST · NO SHBG DATA';
+    var _badge = (_tier === 'estimate') ? '⚠ ESTIMATE · NO BLOODWORK' : '⚠ EST · NO ON-CYCLE BLOODWORK';
     ctx.font = 'bold 8px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'left';
     var _badgeW = (ctx.measureText(_badge).width || 0) + 10;
     var _bx = PAD.left + 2, _by = PAD.top + 2;

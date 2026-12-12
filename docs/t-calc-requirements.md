@@ -1,6 +1,23 @@
 # T-Calc — Advanced Testosterone Cycle Calculator
 ## Requirements & Design Notes
 
+> **The free-T model in use (since 2026-12-12, Henrik's spec).** The notes below are the
+> original requirements; where they describe SHBG suppression or a personal slope, they no
+> longer match the code. `_tcFreeTSeries` in `tab-tcalc.js` now computes:
+>
+> - **Input**: every logged dose as ester mass × testosterone fraction, released by a
+>   Bateman depot curve (half-life and tmax from the backend PK catalogue), in nmol/day.
+> - **Total T** = TT0 · exp(−ln2·t / 5 d) + input / MCR. Own production halves every
+>   5 days from the first injection and does not recover in the model.
+> - **Free T** = Vermeulen(total T, SHBG), SHBG held constant (newest measured value,
+>   else the profile, else the population value for the user's age).
+> - **TT0** comes from the newest blood test on or before the first injection; with none,
+>   from the population free T for the user's age.
+> - **MCR** is 950 L/day; with a blood test taken while dosing, it is solved so the curve
+>   passes through the newest such draw ("measured" tier).
+>
+> The Dose Finder and transition planner read the same function, so they use this model too.
+
 ---
 
 ## Problem Statement
