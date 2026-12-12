@@ -13101,6 +13101,22 @@ if (typeof G._tcFreeTSeries === 'function') {
     Math.abs(_t3ms.total[0] * _t3ms.calFT_arr[0] - 250) < 1);
   check('measured: clearance is solved, not the population value', Math.abs(_t3ms.mcr - G.TCALC_MCR_L_PER_DAY) > 1);
 
+  // "Use population clearance" (Henrik, 2026-12-12: "use population averages for MCR until I
+  // get a few more blood tests done"). With the toggle ON the same on-cycle draw must NOT
+  // solve — the population MCR stands and the tier drops out of "measured".
+  if (typeof G._tcUsePopMCR === 'function') {
+    var _popWas = null;
+    try { _popWas = G.localStorage.getItem('tc-pop-mcr'); G.localStorage.setItem('tc-pop-mcr', 'true'); } catch (e) {}
+    var _t3pop = G._tcFreeTSeries(_t3mLog, {});
+    check('use-population-clearance: on-cycle draws do NOT solve MCR (population stands)',
+      Math.abs(_t3pop.mcr - G.TCALC_MCR_L_PER_DAY) < 1e-9, 'mcr=' + _t3pop.mcr.toFixed(0));
+    check('use-population-clearance: tier is no longer "measured"',
+      _t3pop.tier !== 'measured', 'tier=' + _t3pop.tier);
+    check('use-population-clearance OFF again: the draw solves MCR as before',
+      (function(){ try { if (_popWas === null) G.localStorage.removeItem('tc-pop-mcr'); else G.localStorage.setItem('tc-pop-mcr', _popWas); } catch (e) {}
+                   return Math.abs(G._tcFreeTSeries(_t3mLog, {}).mcr - G.TCALC_MCR_L_PER_DAY) > 1; })());
+  }
+
   G._tcp = _t3p0; G._tcBwEntries = _t3Bw0; G._tcGhStack = _t3Gh0;
 }
 

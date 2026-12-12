@@ -14,7 +14,14 @@
 > - **TT0** comes from the newest blood test on or before the first injection; with none,
 >   from the population free T for the user's age.
 > - **MCR** is 950 L/day; with a blood test taken while dosing, it is solved so the curve
->   passes through the newest such draw ("measured" tier).
+>   passes through the newest such draw ("measured" tier). The **Use population clearance**
+>   toggle (chart controls, key `tc-pop-mcr`, off by default) stops that solve: the curve
+>   then rests on the population 950 and the badge reads "POPULATION CLEARANCE (BY CHOICE)".
+>   Henrik, 2026-12-12: "use population averages for MCR until I get a few more blood tests
+>   done", after one on-cycle draw — taken on 20 mg biotin, which reads testosterone falsely
+>   high and SHBG falsely low on the usual immunoassays — solved an implausible ~1.8× clearance
+>   that dragged the curve down. LC-MS/MS testosterone off biotin separates true fast clearance
+>   from under-delivery. The Dose Finder shares this function, so the toggle moves it too.
 >
 > The Dose Finder and transition planner read the same function, so they use this model too.
 
