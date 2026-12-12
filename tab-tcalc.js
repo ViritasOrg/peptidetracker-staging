@@ -55,58 +55,8 @@ var _tcSysInter = null;       // compounds map from /systemic-interactions
 var _tcFtBaseline = null;      // age→free-T population baseline (pmol/L) from /systemic-interactions
 var _tcShbgBaseline = null;    // age→SHBG population baseline (nmol/L) from /systemic-interactions
 var _tcDoseResponse = null;    // measured TE dose→nadir total T, from /systemic-interactions
-var _tcShbgBodyFat = null;     // body-fat→SHBG adjustment params from /systemic-interactions
 var _tcE2Model = null;         // estradiol model (MM conversion + AI figure) from /systemic-interactions
-// Frontend fallback for the BF→SHBG adjustment so the personalisation still runs
-// offline; the backend value overrides this when reachable. Adiposity lowers SHBG.
-var _TC_SHBG_BF_FALLBACK = {ref_pct:{male:18,female:27},per_pct_k:{male:0.020,female:0.016},min_factor:0.60,max_factor:1.50};
 var _tcActiveStacks = null;   // raw response from /protocol/stacks
-
-// Testosterone → SHBG dose-response model. Exogenous androgens suppress hepatic
-// SHBG dose-dependently (SHBG ∝ T^(−β)); this is the dominant driver of free-T
-// drift away from a single bloodwork calibration. β is fitted PER USER from their
-// own blood tests at runtime (see _tcFitBeta) — the values below are only the
-// POPULATION FALLBACK used until a user has ≥2 SHBG labs at different T levels.
-// Not tailored to any individual.
-var TCALC_TSHBG_BETA    = 0.25;
-var TCALC_TSHBG_BETA_LO = 0.15;
-var TCALC_TSHBG_BETA_HI = 0.40;
-var TCALC_TSHBG_LAG_DAYS = 25;   // SHBG responds over weeks — lag the T level by this τ
-
-// Fit the user's personal SHBG→T dose-response exponent β from their own bloodwork.
-// Model: SHBG ∝ totalT^(−β)  ⇒  ln(SHBG) = a − β·ln(totalT). β is the negated slope of a
-// least-squares line through the user's (total T, SHBG) blood-test points. The band comes
-// from the fit's own scatter (standard error), so it tightens as more labs are logged.
-// Returns null when there isn't enough spread/data — the caller then uses the population
-// fallback above. This keeps calibration inside the app and adapts to ANY user; nothing
-// is hardcoded to a specific person.
-function _tcFitBeta(entries) {
-  if (!entries || !entries.length) return null;
-  var pts = [];
-  entries.forEach(function(e) {
-    var tt = parseDec(e && e.total_t), sh = parseDec(e && e.shbg);
-    if (tt > 0 && sh > 0) pts.push({ x: Math.log(tt), y: Math.log(sh) });
-  });
-  if (pts.length < 2) return null;
-  var xs = pts.map(function(p){ return p.x; });
-  if (Math.max.apply(null, xs) - Math.min.apply(null, xs) < 0.05) return null; // T levels too similar
-  var n = pts.length, sx = 0, sy = 0, sxx = 0, sxy = 0;
-  pts.forEach(function(p){ sx += p.x; sy += p.y; sxx += p.x * p.x; sxy += p.x * p.y; });
-  var denom = n * sxx - sx * sx;
-  if (Math.abs(denom) < 1e-9) return null;
-  var slope = (n * sxy - sx * sy) / denom;
-  var beta = Math.max(0.05, Math.min(0.60, -slope));   // clamp to a physiological range
-  var half;
-  if (n >= 3) {
-    var intercept = (sy - slope * sx) / n, ssr = 0;
-    pts.forEach(function(p){ var pred = intercept + slope * p.x; ssr += (p.y - pred) * (p.y - pred); });
-    var seSlope = Math.sqrt((ssr / (n - 2)) / (sxx - sx * sx / n));
-    half = Math.max(0.04, Math.min(0.25, seSlope));    // ~1 SE band, clamped
-  } else {
-    half = 0.10;                                        // two points: no scatter estimate yet
-  }
-  return { beta: beta, lo: Math.max(0.02, beta - half), hi: Math.min(0.70, beta + half), n: n };
-}
 
 // ── Blood test catalogue ───────────────────────────────────────────────────────
 
@@ -223,7 +173,6 @@ function _tcLoadProfile() {
       _tcSysInter = d.compounds;
       if (d.ftBaseline) _tcFtBaseline = d.ftBaseline;
       if (d.shbgBaseline) _tcShbgBaseline = d.shbgBaseline;
-      if (d.shbgBodyFat) _tcShbgBodyFat = d.shbgBodyFat;
       // Measured dose-response anchors, so a surface showing a dose can state
       // how far the model sits from trial data. Served, never hardcoded — two
       // apps quoting different figures for one study is the exact thing the
@@ -258,14 +207,6 @@ function _tcSaveProfile() {
   // NOTE: saving the profile/log does NOT touch stored T-History. History is written
   // only by an explicit user action (tcUpdateSavedHistory, the "Update saved history"
   // button) so it never changes on its own. See the HISTORY VIEWS rule in CLAUDE.md.
-}
-
-// Saturating Emax dose-response for SHBG suppression: effMaxSupp(dose) = emax·dose/(dose+ed50).
-// ed50/emax are calibrated backend-side so effMaxSupp(typicalDose) == the legacy fixed
-// maxSuppression, so a user dosed at the reference sees no change; only off-reference doses scale.
-function _tcEffMaxSupp(dr, dose) {
-  if (!dr || !(dose > 0) || !(dr.ed50 > 0) || !(dr.emax > 0)) return null;
-  return dr.emax * dose / (dose + dr.ed50);
 }
 
 // Convert an amount between dosing units (mass only; IU is not mass-convertible).
@@ -567,119 +508,6 @@ var TCALC_MCR_L_PER_DAY          = 950;    // metabolic clearance of testosteron
 var TCALC_HPTA_SHUTDOWN_HL_DAYS  = 5;      // own production halves every 5 days once dosing starts
 var TCALC_T_MW                   = 288.42; // g/mol, unesterified testosterone
 
-// HPTA suppression: your own production is NOT a constant once you inject.
-// Exogenous androgen suppresses LH/FSH, so testicular output falls toward zero — at
-// supraphysiological doses it is essentially fully shut down. Adding a fixed P at every
-// timepoint therefore overstates the plateau: for a 100 mg TU q2d protocol the modelled
-// steady state ran (rate+P)/P instead of (rate+P_suppressed)/P, about 20% high.
-//
-//     P(rate) = P0 · ( (1 − adrenal) · exp(−rate/k)  +  adrenal )
-//
-// TWO TERMS, BECAUSE THERE ARE TWO SOURCES. Roughly 95% of a man's circulating
-// testosterone is Leydig-cell secretion under LH control, and about 5% is adrenal,
-// driven by ACTH. Exogenous testosterone suppresses the first and CANNOT touch the
-// second. The old single-term form drove the whole thing to zero — 0.0% of P0 at
-// 500 mg/wk — which is not a thing that happens to a human.
-//
-// ⚠️ k IS NOT P0. Until 2026-09-12 the suppression scale WAS P0, on the argument that
-// it introduced no free parameter. Elegant, and measurably too steep in both directions:
-//
-//   | TE dose  | rate mg T/d | old model | measured                      |
-//   |----------|-------------|-----------|-------------------------------|
-//   | 50 mg/wk | 5.14        | 35.8%     | 50%   (Matsumoto 1990, ED50)  |
-//   | 200 mg/wk| 20.57       |  1.6%     | ~6%   (Coviello 2005, ITT)    |
-//
-// k = 7.42 mg/day is derived from ONE of those: Matsumoto's ED50 of 50 mg/week for
-// gonadotropin suppression, so exp(−5.14/k) = 0.50 by construction. The second point is
-// then a genuine out-of-sample test, four times further along the curve — and the model
-// lands on 10.9% of P0 against Coviello's ITT 6% (testicular) plus the ~5% adrenal that
-// his intratesticular assay could not see. That agreement is the reason to believe this
-// shape rather than merely to prefer it.
-//
-// WHAT THIS STILL GETS WRONG: there is no lag. P is an instantaneous function of the
-// current appearance rate, so in the washout tail the curve recovers your own production
-// exactly as fast as the drug clears. Reality is far slower — LH returns over 2–16 weeks,
-// serum T over roughly 3 months, and a substantial minority never fully recover. Modelling
-// that needs a sourced time constant and is deliberately NOT attempted here; see
-// docs/enhanced-bodybuilding/13-free-t-model.md.
-var TCALC_HPTA_SCALE_MGD = 7.42;   // Matsumoto 1990 ED50, 50 mg TE/wk → 5.14 mg T/day
-var TCALC_ADRENAL_FRAC   = 0.05;   // ACTH-driven, not LH-driven: exogenous T cannot suppress it
-function _tcEndogAt(drugRateMgd, p0) {
-  if (!(p0 > 0)) return 0;
-  var r = drugRateMgd > 0 ? drugRateMgd : 0;
-  return p0 * ((1 - TCALC_ADRENAL_FRAC) * Math.exp(-r / TCALC_HPTA_SCALE_MGD) + TCALC_ADRENAL_FRAC);
-}
-
-// Endogenous testosterone production, mg/day. The one link between "my own level" and
-// "mg I inject", so it sets how far above baseline any protocol lands.
-//
-// 5, not the 6.5 used until 2026-08-02. Handelsman's Endotext chapter "Androgen
-// Physiology, Pharmacology, Use and Misuse" sources a tracer-derived range of 3-10
-// mg/day, and anchors it concretely: an 800 mg implant "releasing ~5 mg per day
-// ... replicating the testosterone production rate in healthy eugonadal men".
-// Nothing published states 6.5 — it was a mid-range guess. Backend
-// ENDOGENOUS_T_PRODUCTION carries the full citation; keep the two in step.
-var TCALC_ENDOG_T_MGD = 5;
-
-// ── DOSE -> TOTAL T. THE SLOPE IS POPULATION DATA. THE OFFSET IS THE PERSON. ──
-// nmol/L of serum total testosterone per (mg testosterone/day) of appearance rate.
-//
-//     TT(t) = slope * total[t] + offset,   offset = TT_at_draw - slope * total[anchorDay]
-//
-// CHANGED 2026-09-09 at Henrik's explicit instruction, replacing
-//     TT(t) = TT_base * total[t] / P0
-// which took the SLOPE of the dose->level line from the user's own baseline draw.
-//
-// ⚠️ WHY, AND IT IS NOT "THE TRIAL SAYS SO". The old form makes an error in the anchor
-// propagate MULTIPLICATIVELY through the whole dose-response; this one makes it
-// propagate ADDITIVELY. On the reproduction case, letting the true baseline range over
-// 17.0-24.3 nmol/L moves the projected peak by 3523 pmol/L under the old form and by
-// 294 under this one — the old architecture is 12x more sensitive to a wrong baseline.
-//
-// That mattered concretely. The user's single calibrating draw (2026-06-26) was later
-// established as UNRELIABLE: taken under acute conditions that depress testosterone, so
-// it understates the true baseline by an unknown amount. A personal-slope model anchored
-// on it scales its entire dose-response off that number. The whole justification for
-// personal anchoring is that the user's own datapoint describes them better than a
-// population average does; when the datapoint is unreliable, it does not. A model must
-// degrade gracefully when its one input is wrong, and this one does.
-//
-// THE VALUE. Bhasin et al., "Testosterone dose-response relationships in healthy young
-// men", Am J Physiol Endocrinol Metab 281:E1172 (2001), PMID 11701431. 61 eugonadal men,
-// GnRH agonist to suppress endogenous production, then 25/50/125/300/600 mg/week
-// testosterone enanthate for 20 weeks. Mean NADIR total T: 253, 306, 542, 1345, 2370 ng/dL.
-//
-// Those are troughs on WEEKLY dosing and this model is driven by mean appearance rate,
-// so they are converted to steady-state means (mean/nadir 1.517 at t1/2 4.5 d, tmax
-// 2.25 d, tau 7 d) before fitting. Least squares over the 50-600 mg/wk arms gives 1.947
-// (fit vs actual: 16.2/16.1, 31.2/28.5, 66.3/70.8, 126.4/124.7). Close to LINEAR once
-// that correction is made — the apparent flattening in the raw nadirs is a peak-to-trough
-// artifact of once-weekly injection, not saturable clearance. Do not "restore" a
-// saturating term on the strength of the raw trough figures.
-//
-// ONE SLOPE FOR ALL TESTOSTERONE. Endogenous and injected testosterone are the same
-// molecule cleared the same way, and total[] carries both. An earlier attempt gave the
-// two halves separate slopes and the curve DIPPED below baseline at low doses, implying
-// a mg from the testes raises serum further than a mg from a depot. It cannot.
-//
-// ⚠️ KEEP IN STEP WITH THE BACKEND, which is the source of truth: this is the offline
-// fallback. /systemic-interactions serves testosteroneDoseResponse.mean_slope_nmol_per_mgd
-// with the full derivation, and _tcTtPerMgd() prefers it.
-//
-// ⚠️ THE GAP THIS DOES NOT CLOSE. docs/enhanced-bodybuilding/17-the-model-vs-measured-gap.md
-// records that the model still disagrees with these data, that BOTH sides are sourced, and
-// that the disagreement is dose-dependent. This change does not resolve that and must not
-// be described as having done so. It changes WHICH quantity is personalised, not whether
-// the pharmacology is right.
-var TCALC_TT_PER_MGD = 1.947;
-
-// The slope actually used: backend-served when available, the constant above otherwise.
-function _tcTtPerMgd() {
-  var d = (typeof _tcDoseResponse !== 'undefined') ? _tcDoseResponse : null;
-  var v = d ? parseDec(d.mean_slope_nmol_per_mgd) : 0;
-  return (v > 0) ? v : TCALC_TT_PER_MGD;
-}
-
 // ── Vermeulen free-T calculator ───────────────────────────────────────────────
 
 // ── Vermeulen binding: the SATURABLE quadratic, not a linearisation ──
@@ -733,24 +561,6 @@ function _tcShbgBaselineForAge(age) {
     if (age <= b.bands[i].max_age) return b.bands[i].value;
   }
   return b.bands[b.bands.length - 1].value;
-}
-
-// Body-fat multiplier on the population SHBG baseline. Adiposity lowers SHBG, so a
-// leaner person of the same age runs a higher SHBG (→ lower free-T fraction). Pure +
-// testable. Returns 1 (no change) when BF% is unknown or params are missing. Applied
-// ONLY to the population estimate — a measured SHBG is never touched.
-function _tcShbgBodyFatFactor(bf, sex) {
-  if (!(bf > 0)) return 1;
-  var cfg = _tcShbgBodyFat || _TC_SHBG_BF_FALLBACK;
-  if (!cfg) return 1;
-  sex = (sex === 'female') ? 'female' : 'male';
-  var ref = cfg.ref_pct && cfg.ref_pct[sex];
-  var k   = cfg.per_pct_k && cfg.per_pct_k[sex];
-  if (!(ref > 0) || !(k > 0)) return 1;
-  var f  = Math.exp(-k * (bf - ref));
-  var lo = (cfg.min_factor > 0) ? cfg.min_factor : 0.5;
-  var hi = (cfg.max_factor > 0) ? cfg.max_factor : 1.6;
-  return Math.max(lo, Math.min(hi, f));
 }
 
 // Nudge a chart label's y so it stays at least `gap` px clear of any already-placed
@@ -2063,9 +1873,7 @@ function _tcAttrRows(log) {
     return { id: id, label: (_tcCompInfo(id).name || id),
              color: _TC_ATTR_COLORS[i % _TC_ATTR_COLORS.length] };
   });
-  if (TCALC_ENDOG_T_MGD > 0) {
-    rows.push({ id: _TC_ATTR_ENDOG_ID, label: 'Own production', color: _TC_ATTR_ENDOG_COLOR });
-  }
+  rows.push({ id: _TC_ATTR_ENDOG_ID, label: 'Own production', color: _TC_ATTR_ENDOG_COLOR });
   return rows;
 }
 

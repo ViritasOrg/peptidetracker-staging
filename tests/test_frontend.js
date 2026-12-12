@@ -13410,27 +13410,12 @@ if (typeof G._tcFreeTSeries === 'function' && typeof G._tcVermeulenFT === 'funct
   //    Before the first dose it is exactly endogenous production.
   check('simple model: day-0 total T == the pre-dose baseline (no drug yet)',
     Math.abs(_amA.s.ttAt(0) - G._tcInvVermeulenTT(217,45)) < 1e-6, 'TT0='+_amA.s.ttAt(0));
-  // 2. Steady-state appearance rate == the dose rate. Mass balance: every injected mg
-  //    appears. 100mg TU q2d = 100*0.6315/2 mg testosterone/day, + endogenous.
-  // Endogenous production is SUPPRESSED by the exogenous dose (HPTA shutdown), so the
-  // steady-state appearance rate is the dose rate plus whatever survives suppression —
-  // which at this dose is ~0.8% of baseline, i.e. essentially the dose rate alone.
+  // 2. Steady-state drug appearance rate == the dose rate. Mass balance: every injected
+  //    mg appears. 100mg TU q2d = 100*0.6315/2 mg testosterone/day.
   var _amRate=100*0.6315/2, _amSS=0;
-  for(var i=Math.floor(_amA.s.totalDays*0.6);i<=Math.floor(_amA.s.totalDays*0.7);i++) _amSS=Math.max(_amSS,_amA.s.total[i]);
-  var _amPsup=G._tcEndogAt(_amRate, G.TCALC_ENDOG_T_MGD);
-  check('absolute model: steady-state rate == dose rate + SUPPRESSED endogenous (mass balance)',
-    Math.abs(_amSS-(_amRate+_amPsup))/(_amRate+_amPsup) < 0.03,
-    'got '+_amSS.toFixed(2)+' want '+(_amRate+_amPsup).toFixed(2));
-  // Down to the adrenal floor, not to zero: ~5% of a man's testosterone is ACTH-driven
-  // and exogenous testosterone cannot suppress it (see _tcEndogAt, 2026-09-12).
-  check('absolute model: a supraphysiological dose shuts endogenous production down',
-    _amPsup < G.TCALC_ENDOG_T_MGD*0.08 &&
-    _amPsup >= G.TCALC_ENDOG_T_MGD*G.TCALC_ADRENAL_FRAC,
-    'P still '+_amPsup.toFixed(3)+' mg/d');
-  check('absolute model: no dose leaves endogenous production untouched',
-    Math.abs(G._tcEndogAt(0, G.TCALC_ENDOG_T_MGD) - G.TCALC_ENDOG_T_MGD) < 1e-9);
-  check('absolute model: suppression is monotone in dose',
-    G._tcEndogAt(1,5) > G._tcEndogAt(5,5) && G._tcEndogAt(5,5) > G._tcEndogAt(20,5));
+  for(var i=Math.floor(_amA.s.totalDays*0.6);i<=Math.floor(_amA.s.totalDays*0.7);i++) _amSS=Math.max(_amSS,_amA.s.total[i]-_amA.s.endog[i]);
+  check('absolute model: steady-state drug rate == dose rate (mass balance)',
+    Math.abs(_amSS-_amRate)/_amRate < 0.03, 'got '+_amSS.toFixed(2)+' want '+_amRate.toFixed(2));
   // 3. The curve starts at the user's own measured baseline (pre-cycle draw).
   check('absolute model: day-0 free T == the measured baseline',
     Math.abs(_amA.ft(0)-217) < 1.0, 'day0='+_amA.ft(0).toFixed(1));
@@ -13442,18 +13427,8 @@ if (typeof G._tcFreeTSeries === 'function' && typeof G._tcVermeulenFT === 'funct
   check('absolute model: plateau does NOT depend on how far into the protocol you are',
     _amSpread < 1.05,
     'peaks '+_amA.peak.toFixed(0)+' / '+_amB.peak.toFixed(0)+' / '+_amC.peak.toFixed(0)+' spread='+_amSpread.toFixed(3));
-  // 5. The plateau matches first principles: TT is LINEAR in appearance rate with the
-  // population slope (TCALC_TT_PER_MGD, Bhasin 2001), offset so the line passes through
-  // this user's own dated draw, then Vermeulen.
-  // Before 2026-09-09 this read TT_base*(rate+P)/P0, taking the SLOPE from the user's own
-  // baseline. Changed on Henrik's instruction once that baseline was established as
-  // unreliable — see TCALC_TT_PER_MGD and doc 17.
-  // No measured total T in this scenario -> 'partial' tier -> the beta power-law is OFF,
-  // so SHBG stays at the measured 45.
+  // 5. The curve matches first principles.
   var _amTT0=G._tcInvVermeulenTT(217,45);
-  var _amSlope=(typeof G._tcTtPerMgd==='function')?G._tcTtPerMgd():G.TCALC_TT_PER_MGD;
-  var _amOff=_amTT0 - _amSlope*G.TCALC_ENDOG_T_MGD;      // pre-cycle draw: total == P0
-  var _amWant=G._tcVermeulenFT(_amSlope*(_amRate+_amPsup)+_amOff, 45);
   // Henrik's model: TT = TT0·exp(−ln2·t/5 d) + input(nmol/day)/MCR, free T by Vermeulen.
   var _amD = Math.floor(_amA.s.totalDays*0.65);
   var _amIn = (_amA.s.total[_amD] - _amA.s.endog[_amD]) * 1e6 / G.TCALC_T_MW;
@@ -13475,30 +13450,6 @@ if (typeof G._tcFreeTSeries === 'function' && typeof G._tcVermeulenFT === 'funct
       'baseline x'+_amRatioIn.toFixed(2)+' -> peak x'+_amRatioOut.toFixed(2));
   }
 
-  // 5c. THE CONSTANT IS THE TRIAL. TCALC_TT_PER_MGD must keep reproducing Bhasin 2001's
-  // dose arms, or it has drifted from the evidence it claims to encode. Nadir figures
-  // converted to steady-state means with the 1.517 ratio, then to nmol/L. The 25 mg arm
-  // is excluded from the fit (residual production under incomplete suppression dominates
-  // it) but is checked to sit ABOVE the line.
-  var _bhDose=[50,125,300,600], _bhNadir=[306,542,1345,2370], _bhOff=6.19, _bhWorst=0;
-  for (var _bi=0; _bi<_bhDose.length; _bi++) {
-    var _bhRate=_bhDose[_bi]*G._TC_T_FRACTION.enanthate/7;
-    var _bhObs=_bhNadir[_bi]*1.517/28.84;
-    _bhWorst=Math.max(_bhWorst, Math.abs((_amSlope*_bhRate+_bhOff)-_bhObs)/_bhObs);
-  }
-  check('dose->total-T slope still reproduces Bhasin 2001 (50-600 mg/wk), within 10%',
-    _bhWorst < 0.10, 'worst arm off by '+(_bhWorst*100).toFixed(1)+'%');
-  check('  …and the 25 mg/wk arm sits above the fitted line (residual production)',
-    (253*1.517/28.84) > (_amSlope*(25*G._TC_T_FRACTION.enanthate/7)+_bhOff));
-  // Served value wins over the local fallback — one number, one source.
-  var _svSlope=G._tcDoseResponse;
-  G._tcDoseResponse={mean_slope_nmol_per_mgd:2.5};
-  check('  …and a backend-served slope overrides the offline constant',
-    Math.abs(G._tcTtPerMgd()-2.5)<1e-9, 'got '+G._tcTtPerMgd());
-  G._tcDoseResponse=null;
-  check('  …falling back to the documented constant when nothing is served',
-    Math.abs(G._tcTtPerMgd()-G.TCALC_TT_PER_MGD)<1e-9);
-  G._tcDoseResponse=_svSlope;
   // 6. Binding must stay SATURABLE. A linearised form pins the free fraction at a
   //    constant, which under-reports free T by ~51% at supraphysiological total T —
   //    the direction that invites dose escalation. Independently verified 2026-08-01.
@@ -13878,63 +13829,6 @@ function _isProdCheckout(dir) {
   }
 }
 
-// ── P0 (endogenous T production) is 5 mg/day, sourced ──
-// Changed from 6.5 on 2026-08-02 at Henrik's request, on retrieved evidence:
-// Handelsman/Endotext sources a 3-10 mg/day tracer-derived range and anchors it at
-// "~5 mg per day ... replicating the testosterone production rate in healthy
-// eugonadal men". Nothing published states 6.5. P0 is both the baseline AND the
-// suppression scale in P(rate)=P0*exp(-rate/P0), so every free-T number moves with
-// it — do not "tidy" it back to a rounder number.
-console.log('\n\u2500\u2500 T-calc: endogenous production constant \u2500\u2500');
-{
-  var _p0Src = require('fs').readFileSync(require('path').join(dir,'tab-tcalc.js'),'utf8');
-  check('TCALC_ENDOG_T_MGD is 5 mg/day', /var TCALC_ENDOG_T_MGD = 5;/.test(_p0Src));
-  check('the old unsourced 6.5 is gone', !/TCALC_ENDOG_T_MGD = 6\.5/.test(_p0Src));
-  check('the change carries its citation', /eugonadal men/.test(_p0Src));
-  if (typeof G.TCALC_ENDOG_T_MGD !== 'undefined') {
-    check('runtime value is 5', G.TCALC_ENDOG_T_MGD === 5, String(G.TCALC_ENDOG_T_MGD));
-  }
-  if (typeof G._tcEndogAt === 'function') {
-    // unsuppressed: zero drug leaves production at P0 exactly
-    check('zero drug leaves production at P0', Math.abs(G._tcEndogAt(0,5) - 5) < 1e-9);
-
-    // ── THE SUPPRESSION CURVE IS CALIBRATED ON MEASUREMENTS, NOT ON P0 ────────
-    // Until 2026-09-12 the suppression scale WAS P0, on the grounds that it added no
-    // free parameter. It was measurably too steep in both directions, so the scale is
-    // now k = 7.42 mg/day, derived from ONE measured point — and checked against a
-    // second, four times further along the curve, which it was not fitted to.
-    var _F=0.7199;                                  // testosterone fraction of enanthate
-    var _rate=function(mgWk){ return mgWk*_F/7; };  // mg testosterone per day
-    var _frac=function(mgWk){ return G._tcEndogAt(_rate(mgWk),5)/5; };
-    check('suppression scale is k, not P0 (the old form is gone)',
-      Math.abs(G._tcEndogAt(5,5) - 5*Math.exp(-1)) > 1e-6 && G.TCALC_HPTA_SCALE_MGD === 7.42,
-      String(G.TCALC_HPTA_SCALE_MGD));
-    // ANCHOR 1 — Matsumoto 1990: ED50 for gonadotropin suppression is 50 mg TE/week.
-    // The TESTICULAR term is half at that rate by construction; the adrenal 5% rides on top.
-    check('  …half-suppression lands on Matsumoto\u2019s 50 mg/wk ED50',
-      Math.abs(_frac(50) - (0.95*0.5 + 0.05)) < 0.005, (_frac(50)*100).toFixed(1)+'%');
-    // ANCHOR 2 — Coviello 2005, NOT fitted: 200 mg TE/week gave intratesticular T at 6% of
-    // baseline (LH 5%, FSH 3%). Add the ~5% adrenal an intratesticular assay cannot see and
-    // the model should land near 11%. This is the check that earns the shape.
-    check('  …and independently predicts Coviello\u2019s ~6% testicular residual at 200 mg/wk',
-      Math.abs(_frac(200) - 0.109) < 0.01, (_frac(200)*100).toFixed(1)+'%');
-    check('  …where the old form said 1.6%, nearly 4x too suppressed',
-      Math.abs(5*Math.exp(-_rate(200)/5)/5 - 0.016) < 0.002);
-    // The floor. No dose drives a man to zero, because ~5% is not LH-driven at all.
-    check('  …and nothing drives it below the 5% adrenal floor',
-      _frac(1000) >= G.TCALC_ADRENAL_FRAC && _frac(5000) >= G.TCALC_ADRENAL_FRAC,
-      (_frac(1000)*100).toFixed(2)+'% / '+(_frac(5000)*100).toFixed(2)+'%');
-    check('  …while still falling monotonically with dose',
-      _frac(25)>_frac(50) && _frac(50)>_frac(100) && _frac(100)>_frac(200) && _frac(200)>_frac(400));
-    // The source comment has to travel with the constant, or the next reader re-derives it.
-    check('  …and the calibration carries its citations in the source',
-      /Matsumoto 1990/.test(_p0Src) && /Coviello 2005/.test(_p0Src) && /var TCALC_HPTA_SCALE_MGD = 7\.42;/.test(_p0Src));
-    // The lag is a KNOWN gap, deliberately not modelled. Say so in the source so nobody
-    // reads the washout tail's instant recovery as a claim.
-    check('  …and the missing recovery lag is recorded as a known gap, not left implicit',
-      /no lag/.test(_p0Src) && /2\u201316 weeks|2-16 weeks/.test(_p0Src));
-  }
-}
 
 // ── Every draw path uses the LIVE planner's log; plus the 3-month zoom ──
 // The pan handler redrew from _tcp.manualLog, which is empty when the simple planner is
@@ -14977,18 +14871,6 @@ if (typeof G.SUPPLEMENT_CAT !== 'undefined') {
   check('SUPPLEMENT_CAT defined (tab-supplements.js loaded)', false);
 }
 
-// ── SHBG suppression is dose-dependent + time-varying (Emax dose-response) ──
-console.log('\n── T-calc: dose-dependent SHBG suppression (effMaxSupp) ──');
-if (typeof G._tcEffMaxSupp === 'function') {
-  var _drH = {unit:'IU/day', ed50:2, emax:0.56, typicalDose:5};
-  // saturating Emax: 0 at 0 dose, monotone up, capped by emax, calibrated at typical dose
-  check('effMaxSupp: zero dose → zero suppression', G._tcEffMaxSupp(_drH, 0) === null || G._tcEffMaxSupp(_drH, 0) === 0);
-  check('effMaxSupp: monotone increasing in dose', G._tcEffMaxSupp(_drH, 4) < G._tcEffMaxSupp(_drH, 5) && G._tcEffMaxSupp(_drH, 5) < G._tcEffMaxSupp(_drH, 8));
-  check('effMaxSupp: calibrated to ~0.40 at the 5 IU typical dose', Math.abs(G._tcEffMaxSupp(_drH, 5) - 0.40) < 0.02);
-  check('effMaxSupp: saturates below emax', G._tcEffMaxSupp(_drH, 1e6) <= _drH.emax + 1e-9);
-  check('effMaxSupp: HGH 4 IU suppresses less than the 5 IU reference', G._tcEffMaxSupp(_drH, 4) < G._tcEffMaxSupp(_drH, 5));
-  check('effMaxSupp: null/invalid dose-response → null', G._tcEffMaxSupp(null, 5) === null && G._tcEffMaxSupp({ed50:2,emax:0.5}, -1) === null);
-}
 if (typeof G._tcConvDose === 'function') {
   check('convDose: mcg → mg divides by 1000', Math.abs(G._tcConvDose(300, 'mcg', 'mg/day') - 0.3) < 1e-9);
   check('convDose: same unit is identity (strips /period)', G._tcConvDose(10, 'mg', 'mg/day') === 10);
@@ -15111,47 +14993,6 @@ if (typeof G._tcNudgeLabelY === 'function') {
 
 // (The T→SHBG β model was removed with the simple free-T model, 2026-12-12.)
 
-// ── Per-user β calibration (SHBG ∝ totalT^−β fitted from the user's own labs) ──
-console.log('\n── T-calc: β personalised from the user\'s own bloodwork (no hardcoding) ──');
-if (typeof G._tcFitBeta === 'function') {
-  function _synth(tt, b){ return {total_t: tt, shbg: 60 * Math.pow(tt, -b)}; }
-  // clean data generated with a known exponent must be recovered
-  var _fit2 = G._tcFitBeta([_synth(15,0.30), _synth(45,0.30)]);
-  check('β fit: recovers exponent from 2 clean labs', _fit2 && Math.abs(_fit2.beta - 0.30) < 0.02, _fit2 && ('β='+_fit2.beta.toFixed(4)));
-  var _fit4 = G._tcFitBeta([_synth(15,0.30), _synth(25,0.30), _synth(40,0.30), _synth(60,0.30)]);
-  check('β fit: recovers exponent from 4 clean labs', _fit4 && Math.abs(_fit4.beta - 0.30) < 0.02);
-  check('β fit: 4 labs report n and a band', _fit4 && _fit4.n === 4 && _fit4.hi > _fit4.lo && _fit4.lo < _fit4.beta && _fit4.beta < _fit4.hi);
-  check('β fit: more consistent labs → tighter band than the 2-lab default (±0.10)',
-    _fit4 && (_fit4.hi - _fit4.lo) < 0.20);
-  // not enough / unusable data → null (caller uses population fallback)
-  check('β fit: null with a single lab', G._tcFitBeta([_synth(20,0.3)]) === null);
-  check('β fit: null when all labs are at the same T level', G._tcFitBeta([{total_t:20,shbg:40},{total_t:20,shbg:42}]) === null);
-  check('β fit: null when SHBG is missing', G._tcFitBeta([{total_t:15},{total_t:45}]) === null);
-  check('β fit: null on empty/undefined', G._tcFitBeta([]) === null && G._tcFitBeta(null) === null);
-  // physiological clamp — a nonsense steep drop is capped
-  var _fitSteep = G._tcFitBeta([{total_t:15,shbg:200},{total_t:60,shbg:1}]);
-  check('β fit: clamps β to a physiological ceiling (≤0.60)', _fitSteep && _fitSteep.beta <= 0.60 + 1e-9);
-
-  // integration: with ≥2 labs at different T, the SHBG model reports personalised β
-  if (typeof G._tcDrawManualChart === 'function') {
-    var _pbSaveTp = G._tcp, _pbSaveBw = G._tcBwEntries, _pbSaveGh = G._tcGhStack, _pbSaveGE = G.document.getElementById;
-    var _pbCap = null;
-    var _pbCtx = { scale:noop,beginPath:noop,arc:noop,fill:noop,stroke:noop,fillText:noop,closePath:noop,save:noop,restore:noop,fillRect:noop,setLineDash:noop,strokeRect:noop,translate:noop,rotate:noop,moveTo:noop,lineTo:noop,measureText:function(){return{width:0};},createLinearGradient:function(){return{addColorStop:noop};} };
-    G.document.getElementById = function(id){ return id==='tc-manual-chart' ? { style:{},classList:{add:noop,remove:noop,contains:function(){return false;}},offsetWidth:350,offsetHeight:250,_testShbgHook:function(v){_pbCap=v;},getContext:function(){return _pbCtx;} } : _pbSaveGE(id); };
-    var _pbLog = [{compId:'testoviron',doseMg:'100',date:'2026-06-27'}];
-    for (var _pi2=0;_pi2<10;_pi2++){ var _pd3=new Date(new Date('2026-06-29').getTime()+_pi2*3*86400000); _pbLog.push({compId:'nebido',doseMg:'100',date:_pd3.getFullYear()+'-'+String(_pd3.getMonth()+1).padStart(2,'0')+'-'+String(_pd3.getDate()).padStart(2,'0')}); }
-    G._tcp = {measuredFT:'400', currentDoseMgWk:'0', totalT:'30', shbg:'30', birthYear:'1980', manualLog:_pbLog};
-    // two blood tests at different T levels → personalised fit
-    G._tcBwEntries = [{date:'2026-06-27', total_t:30, shbg:30, free_t:400},{date:'2026-06-20', total_t:15, shbg:45, free_t:220}];
-    G._tcGhStack = [];
-    _pbCap = null; var _pbThrew=false;
-    try { G._tcDrawManualChart('tc-manual-chart', _pbLog); } catch(e){ _pbThrew=true; }
-    check('β fit integration: SHBG model runs with multi-lab data', !_pbThrew && _pbCap !== null);
-    G._tcp = _pbSaveTp; G._tcBwEntries = _pbSaveBw; G._tcGhStack = _pbSaveGh; G.document.getElementById = _pbSaveGE;
-  }
-} else {
-  check('_tcFitBeta defined', false);
-}
 
 // ── Blood Levels: combined multi-line chart (compounds + supplements) ─────────
 console.log('\n── Blood Levels: combined chart (compounds + supplements) ──');
@@ -17548,42 +17389,6 @@ console.log('\n── Pre-cycle body-fat readiness card ────────
   check('cycle wizard step 1 renders readiness card', _cycSrc.includes("_bfReadinessCard('enhanced')"));
   var _stkSrc=fs.readFileSync(path.join(path.dirname(path.resolve(htmlPath)),'tab-stack.js'),'utf8');
   check('TRT protocol section renders readiness card', _stkSrc.includes("_bfReadinessCard('trt')"));
-}
-
-// ── T-Calc: body-fat adjustment of the population SHBG baseline ───────────────
-console.log('\n── T-Calc: body-fat → SHBG baseline adjustment ─────────────');
-{
-  const G=sandbox;
-  const approx=(a,b)=>Math.abs(a-b)<1e-3;
-  check('_tcShbgBodyFatFactor defined', typeof G._tcShbgBodyFatFactor==='function');
-  if(typeof G._tcShbgBodyFatFactor==='function'){
-    // Unknown / non-positive BF → no change
-    check('factor=1 when BF unknown (0)', G._tcShbgBodyFatFactor(0,'male')===1);
-    check('factor=1 when BF null', G._tcShbgBodyFatFactor(null,'male')===1);
-    // At the reference BF the factor is exactly 1 (male ref 18, female ref 27)
-    check('male at ref 18% → factor 1', approx(G._tcShbgBodyFatFactor(18,'male'),1));
-    check('female at ref 27% → factor 1', approx(G._tcShbgBodyFatFactor(27,'female'),1));
-    // Higher BF lowers SHBG (<1); lower BF raises it (>1)
-    check('high BF (28%) lowers SHBG (<1)', G._tcShbgBodyFatFactor(28,'male')<1);
-    check('high BF (28%) ≈ 0.819', approx(G._tcShbgBodyFatFactor(28,'male'),Math.exp(-0.02*10)));
-    check('lean BF (12%) raises SHBG (>1)', G._tcShbgBodyFatFactor(12,'male')>1);
-    // Monotonic: fatter → smaller factor
-    check('monotonic in BF', G._tcShbgBodyFatFactor(30,'male')<G._tcShbgBodyFatFactor(20,'male'));
-    // Clamp: extreme adiposity floored at min_factor (0.60)
-    check('extreme BF floored at 0.60', approx(G._tcShbgBodyFatFactor(60,'male'),0.60));
-    check('factor never below min', G._tcShbgBodyFatFactor(90,'male')>=0.60);
-    // Sex-specific bands differ
-    check('male vs female bands differ at 30%', G._tcShbgBodyFatFactor(30,'male')!==G._tcShbgBodyFatFactor(30,'female'));
-    // Direction check through Vermeulen: lower SHBG → higher free T
-    if(typeof G._tcVermeulenFT==='function'){
-      var ftBase=G._tcVermeulenFT(20,40);
-      var ftAdj=G._tcVermeulenFT(20,40*G._tcShbgBodyFatFactor(28,'male'));
-      check('BF-lowered SHBG raises the free-T estimate', ftAdj>ftBase);
-    }
-  }
-  // Source wiring: applied only to the population baseline, sync consumes the params
-  var _tcSrc=fs.readFileSync(path.join(path.dirname(path.resolve(htmlPath)),'tab-tcalc.js'),'utf8');
-  check('tcalc consumes shbgBodyFat from backend', _tcSrc.includes('d.shbgBodyFat'));
 }
 
 // ── Female Tier-3 cycle protocols (sex-aware wizard) ─────────────────────────
