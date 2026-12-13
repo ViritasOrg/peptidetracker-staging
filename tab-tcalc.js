@@ -1988,9 +1988,9 @@ function _tcShowAvg() {
 var _tcGraphCfgOpen = false;
 // One toggle row for the overlay: an 18px checkbox + a 15px label (never greyed), with an
 // optional explanatory sub-line. Far larger than the 9px labels it replaces.
-function _tcCfgToggleRow(color, label, checked, handler, sub) {
+function _tcCfgToggleRow(color, label, checked, onchange, sub) {
   var h = '<label style="display:flex;align-items:flex-start;gap:11px;cursor:pointer;user-select:none;padding:10px 0;border-top:1px solid var(--border)">';
-  h += '<input type="checkbox" class="tc-ck" ' + (checked ? 'checked' : '') + ' onchange="' + handler + '(this)" style="--ck:' + color + ';width:18px;height:18px;cursor:pointer;margin:1px 0 0">';
+  h += '<input type="checkbox" class="tc-ck" ' + (checked ? 'checked' : '') + ' onchange="' + onchange + '" style="--ck:' + color + ';width:18px;height:18px;cursor:pointer;margin:1px 0 0">';
   h += '<span style="display:flex;flex-direction:column;gap:3px;min-width:0">';
   h += '<span style="display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:var(--text);line-height:1.3"><span style="color:' + color + ';font-size:15px;flex:none">■</span>' + label + '</span>';
   if (sub) h += '<span style="font-size:15px;color:var(--muted);line-height:1.45">' + sub + '</span>';
@@ -6281,14 +6281,32 @@ function buildTCalc() {
   // open/close state lives in _tcGraphCfgOpen so a rebuild keeps it where the user left it.
   // Toggling an option inside only redraws the canvas (not the tab), so the panel stays up.
   if (_cfgAvail) {
-    html += '<div id="tc-graph-cfg" onclick="event.stopPropagation()" style="display:' + (_tcGraphCfgOpen ? 'block' : 'none') + ';position:absolute;top:50px;right:12px;z-index:40;width:min(300px,calc(100vw - 48px));background:var(--surface2);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 34px rgba(0,0,0,0.6);padding:14px 16px 8px">';
+    html += '<div id="tc-graph-cfg" onclick="event.stopPropagation()" style="display:' + (_tcGraphCfgOpen ? 'block' : 'none') + ';position:absolute;top:50px;right:12px;z-index:40;width:min(320px,calc(100vw - 48px));max-height:min(72vh,560px);overflow-y:auto;background:var(--surface2);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 34px rgba(0,0,0,0.6);padding:14px 16px 8px">';
     html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">';
     html += '<div style="font-size:13px;font-weight:700;letter-spacing:0.8px;color:var(--muted);text-transform:uppercase">Graph options</div>';
     html += '<button onclick="_tcToggleGraphCfg(event)" aria-label="Close graph options" style="background:none;border:none;color:var(--muted2);font-size:22px;line-height:1;cursor:pointer;padding:0 4px;margin:-4px -6px 0 0">×</button>';
     html += '</div>';
-    html += _tcCfgToggleRow('#5ad1b0', 'Steady-state average', _tcShowAvg(), '_tcToggleAvgLine');
-    html += _tcCfgToggleRow('#e879c9', 'Show estradiol (E2)', _tcShowE2(), '_tcToggleE2');
-    html += _tcCfgToggleRow('#d8a657', 'Use population clearance', _tcUsePopMCR(), '_tcToggleUsePopMCR', 'Ignore my on-cycle draws and hold clearance at the population average.');
+    html += _tcCfgToggleRow('#5ad1b0', 'Steady-state average', _tcShowAvg(), '_tcToggleAvgLine(this)');
+    html += _tcCfgToggleRow('#e879c9', 'Show estradiol (E2)', _tcShowE2(), '_tcToggleE2(this)');
+    html += _tcCfgToggleRow('#d8a657', 'Use population clearance', _tcUsePopMCR(), '_tcToggleUsePopMCR(this)', 'Ignore my on-cycle draws and hold clearance at the population average.');
+    // The per-compound line checkboxes (the attribution legend) live in the overlay too —
+    // Henrik, 2026-12-13: all the checks belong under the gear, not stacked on the chart.
+    // Rows come from _tcAttrRows, the same helper the chart splits by, so a row cannot name
+    // a line the chart does not draw. Only present when more than one compound feeds the curve.
+    var _attrRows = _tcAttrRows(validLog);
+    if (_attrRows.length) {
+      html += '<div style="border-top:1px solid var(--border-strong);margin-top:4px;padding-top:8px">';
+      html += '<div style="font-size:13px;font-weight:700;letter-spacing:0.8px;color:var(--muted);text-transform:uppercase">Compound lines</div>';
+      _attrRows.forEach(function(r) {
+        html += _tcCfgToggleRow(r.color, _esc(String(r.label)), _tcAttrVisible(r.id),
+          '_tcToggleAttr(\'' + _esc(String(r.id).replace(/'/g, "\\'")) + '\', this)');
+      });
+      // The caveat has to ride with the toggles: a component line is that ester's share of
+      // the level you actually have, not what it would give on its own.
+      html += '<div style="font-size:15px;color:var(--muted);line-height:1.45;padding:8px 0 2px;border-top:1px solid var(--border)">' +
+        'Each line is that compound’s share of the total at that moment. They add up to the curve — not what one compound would give on its own.</div>';
+      html += '</div>';
+    }
     html += '</div>';
   }
   // Say what the curve is standing on. A silent gap in the history reads as a low
@@ -6314,31 +6332,9 @@ function buildTCalc() {
       html += '<button id="tc-zoom-' + z + '" onclick="_tcSetChartZoom(\'' + z + '\')" style="flex:1;background:' + (isA ? 'rgba(102,136,204,0.25)' : 'none') + ';border:1px solid ' + (isA ? '#6688cc66' : 'var(--border)') + ';border-radius:6px;color:' + (isA ? '#6688cc' : 'var(--muted2)') + ';font-size:9px;font-weight:700;letter-spacing:0.8px;cursor:pointer;padding:5px 2px;font-family:inherit">' + z.toUpperCase() + '</button>';
     });
     html += '</div>';
-    // The steady-state-average, E2 and population-clearance toggles moved into the
-    // graph-options overlay (gear, top-right of this card) on 2026-12-13 — they were an
-    // unreadable 9px stack here. The attribution legend stays: it is the colour key for
-    // the lines on the chart, read while looking at them, not an option tucked away.
-    // ── ATTRIBUTION LEGEND ───────────────────────────────────────────────────
-    // Only appears when more than one compound feeds the curve; with a single ester
-    // there is nothing to attribute. Rows come from _tcAttrRows, the same helper the
-    // chart splits by, so the legend cannot name a line the chart does not draw.
-    var _attrRows = _tcAttrRows(validLog);
-    if (_attrRows.length) {
-      html += '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-bottom:8px">';
-      _attrRows.forEach(function(r) {
-        html += '<label style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:0.6px;color:var(--muted2);cursor:pointer;user-select:none">' +
-          '<input type="checkbox" class="tc-ck" ' + (_tcAttrVisible(r.id) ? 'checked' : '') +
-          ' onchange="_tcToggleAttr(\'' + _esc(String(r.id).replace(/'/g, "\\'")) + '\', this)" style="--ck:' + r.color + ';width:13px;height:13px;cursor:pointer;margin:0"> ' +
-          '<span style="color:' + r.color + '">■</span> ' + _esc(String(r.label).toUpperCase()) +
-          '</label>';
-      });
-      html += '</div>';
-      // The caveat has to be on the chart, not in a doc: a component line is that
-      // ester's share of the level you actually have, not what it would give alone.
-      html += '<div style="font-size:9px;color:var(--muted2);opacity:0.7;line-height:1.5;margin:-4px 0 8px">' +
-        'Each line is that compound\'s share of the total at that moment. They add up to the curve \u2014 ' +
-        'they are not what one compound would give on its own.</div>';
-    }
+    // The steady-state-average, E2 and population-clearance toggles AND the per-compound
+    // attribution checkboxes all live in the graph-options overlay now (gear, top-right of
+    // this card) — Henrik, 2026-12-13: every check belongs under the gear, off the chart.
     html += '<canvas id="tc-main-chart" style="width:100%;display:block;"></canvas>';
     if (mftNum > 0) {
       html += '<button id="tc-hist-save" onclick="tcUpdateSavedHistory(\'tc-hist-save\')" style="width:100%;margin-top:10px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--muted2);font-size:12px;font-weight:600;padding:9px;cursor:pointer">Update saved history</button>';
