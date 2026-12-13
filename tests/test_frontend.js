@@ -14941,10 +14941,15 @@ if (typeof G._tcShowAvg === 'function' && typeof G._tcToggleAvgLine === 'functio
 // Henrik, 2026-12-13: the chart toggles moved out of a 9px stack under the curve into a
 // gear overlay "I can actually read". The row builder is the readable part tests can see.
 if (typeof G._tcCfgToggleRow === 'function') {
-  var _crOn  = G._tcCfgToggleRow('#d8a657', 'Use population clearance', true,  '_tcToggleUsePopMCR', 'Ignore my on-cycle draws and hold clearance at the population average.');
-  var _crOff = G._tcCfgToggleRow('#5ad1b0', 'Steady-state average',     false, '_tcToggleAvgLine');
-  check('graph-options row: carries the label and wires its handler',
+  var _crOn  = G._tcCfgToggleRow('#d8a657', 'Use population clearance', true,  '_tcToggleUsePopMCR(this)', 'Ignore my on-cycle draws and hold clearance at the population average.');
+  var _crOff = G._tcCfgToggleRow('#5ad1b0', 'Steady-state average',     false, '_tcToggleAvgLine(this)');
+  // A per-compound attribution row uses the SAME helper with a two-argument onchange, so the
+  // compound-line checkboxes live in the gear overlay too (not a 9px stack on the chart).
+  var _crAttr = G._tcCfgToggleRow('#6688cc', 'Testoviron Depot', true, "_tcToggleAttr('testoviron', this)");
+  check('graph-options row: carries the label and wires its handler verbatim',
     _crOn.indexOf('Use population clearance') >= 0 && _crOn.indexOf('onchange="_tcToggleUsePopMCR(this)"') >= 0);
+  check('graph-options row: a two-arg onchange (attribution toggle) is emitted intact',
+    _crAttr.indexOf('onchange="_tcToggleAttr(\'testoviron\', this)"') >= 0 && /class="tc-ck"/.test(_crAttr) && _crAttr.indexOf('--ck:#6688cc') >= 0);
   check('graph-options row: reflects the checked state',
     /class="tc-ck" checked/.test(_crOn) && !/class="tc-ck" checked/.test(_crOff));
   check('graph-options row: label is readable (15px, not greyed) — the whole point of the change',
