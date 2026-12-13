@@ -1980,6 +1980,58 @@ function _tcShowAvg() {
   try { return localStorage.getItem('tc-avg-line') !== 'false'; } catch (e) { return true; }
 }
 
+// ── GRAPH OPTIONS OVERLAY (gear ▸ panel, top-right of the plasma-curve card) ──────────
+// Henrik, 2026-12-13: "put all these toggles under a config menu for the graph, it can
+// have a small gear symbol in the graph top right corner that opens an overlay I can
+// actually read." The three chart toggles (average / E2 / population clearance) used to
+// be a 9px checkbox stack under the curve; they now live here at a readable size.
+var _tcGraphCfgOpen = false;
+// One toggle row for the overlay: an 18px checkbox + a 15px label (never greyed), with an
+// optional explanatory sub-line. Far larger than the 9px labels it replaces.
+function _tcCfgToggleRow(color, label, checked, handler, sub) {
+  var h = '<label style="display:flex;align-items:flex-start;gap:11px;cursor:pointer;user-select:none;padding:10px 0;border-top:1px solid var(--border)">';
+  h += '<input type="checkbox" class="tc-ck" ' + (checked ? 'checked' : '') + ' onchange="' + handler + '(this)" style="--ck:' + color + ';width:18px;height:18px;cursor:pointer;margin:1px 0 0">';
+  h += '<span style="display:flex;flex-direction:column;gap:3px;min-width:0">';
+  h += '<span style="display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:var(--text);line-height:1.3"><span style="color:' + color + ';font-size:15px;flex:none">■</span>' + label + '</span>';
+  if (sub) h += '<span style="font-size:15px;color:var(--muted);line-height:1.45">' + sub + '</span>';
+  h += '</span>';
+  h += '</label>';
+  return h;
+}
+// Open/close the overlay by flipping the DOM in place — no tab rebuild, so the view does
+// not shift and the panel survives the canvas redraw that each option triggers. A click
+// anywhere else closes it (the listener is armed only while it is open, and the panel and
+// gear stop propagation so clicking them does not immediately re-close it).
+function _tcToggleGraphCfg(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (typeof document === 'undefined') { _tcGraphCfgOpen = !_tcGraphCfgOpen; return; }
+  var panel = document.getElementById('tc-graph-cfg');
+  var gear  = document.getElementById('tc-gear-btn');
+  _tcGraphCfgOpen = !_tcGraphCfgOpen;
+  if (panel) panel.style.display = _tcGraphCfgOpen ? 'block' : 'none';
+  if (gear) {
+    gear.style.color = _tcGraphCfgOpen ? '#d8a657' : 'var(--muted2)';
+    gear.style.borderColor = _tcGraphCfgOpen ? '#d8a657' : 'var(--border)';
+  }
+  if (_tcGraphCfgOpen) {
+    setTimeout(function () {
+      document.addEventListener('click', _tcGraphCfgOutside, true);
+    }, 0);
+  } else {
+    document.removeEventListener('click', _tcGraphCfgOutside, true);
+  }
+}
+function _tcGraphCfgOutside(e) {
+  var panel = document.getElementById('tc-graph-cfg');
+  var gear  = document.getElementById('tc-gear-btn');
+  if (panel && panel.contains(e.target)) return;
+  if (gear && gear.contains(e.target)) return;
+  _tcGraphCfgOpen = false;
+  if (panel) panel.style.display = 'none';
+  if (gear) { gear.style.color = 'var(--muted2)'; gear.style.borderColor = 'var(--border)'; }
+  document.removeEventListener('click', _tcGraphCfgOutside, true);
+}
+
 // "Use population clearance" — OFF by default. When ON, _tcFreeTSeries does not solve MCR
 // from the on-cycle draws; the population value (TCALC_MCR_L_PER_DAY) stands. Henrik,
 // 2026-12-12: "use population averages for MCR until I get a few more blood tests done",
@@ -6209,12 +6261,36 @@ function buildTCalc() {
   // ── 1. PLASMA CURVE (top — main feature) ─────────────────────────────────────
   var chartDot = (validLog.length > 0 && validLog[0].compId)
     ? (_tcCompInfo(validLog[0].compId).dot || '#e8a020') : '#e8a020';
-  html += '<div class="card">';
+  // The card is the positioning context for the graph-options overlay (gear ▸ panel).
+  var _cfgAvail = _tcInputsReady() && validLog.length > 0;
+  html += '<div class="card" style="position:relative">';
   html += '<div class="card-header"><div class="card-title-wrap">';
   html += '<div class="card-dot" style="background:' + chartDot + '"></div>';
   html += '<div class="card-title">PLASMA CURVE</div></div>';
+  html += '<div style="display:flex;align-items:center;gap:10px">';
   html += '<span style="font-size:11px;color:var(--muted2)">' + (mftNum > 0 ? 'calibrated · pmol/L' : 'add bloodwork to calibrate') + '</span>';
+  // Gear in the top-right opens the graph-options overlay. It replaces the stack of
+  // tiny 9px checkboxes that used to sit under the curve (Henrik, 2026-12-13: "put all
+  // these toggles under a config menu for the graph ... an overlay I can actually read").
+  if (_cfgAvail) {
+    html += '<button id="tc-gear-btn" onclick="_tcToggleGraphCfg(event)" aria-label="Graph options" title="Graph options" style="background:none;border:1px solid var(--border);border-radius:8px;color:var(--muted2);width:30px;height:30px;display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;padding:0;line-height:1;flex:none">⚙</button>';
+  }
   html += '</div>';
+  html += '</div>';
+  // The overlay itself, absolutely positioned under the gear. Hidden until opened; the
+  // open/close state lives in _tcGraphCfgOpen so a rebuild keeps it where the user left it.
+  // Toggling an option inside only redraws the canvas (not the tab), so the panel stays up.
+  if (_cfgAvail) {
+    html += '<div id="tc-graph-cfg" onclick="event.stopPropagation()" style="display:' + (_tcGraphCfgOpen ? 'block' : 'none') + ';position:absolute;top:50px;right:12px;z-index:40;width:min(300px,calc(100vw - 48px));background:var(--surface2);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 34px rgba(0,0,0,0.6);padding:14px 16px 8px">';
+    html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">';
+    html += '<div style="font-size:13px;font-weight:700;letter-spacing:0.8px;color:var(--muted);text-transform:uppercase">Graph options</div>';
+    html += '<button onclick="_tcToggleGraphCfg(event)" aria-label="Close graph options" style="background:none;border:none;color:var(--muted2);font-size:22px;line-height:1;cursor:pointer;padding:0 4px;margin:-4px -6px 0 0">×</button>';
+    html += '</div>';
+    html += _tcCfgToggleRow('#5ad1b0', 'Steady-state average', _tcShowAvg(), '_tcToggleAvgLine');
+    html += _tcCfgToggleRow('#e879c9', 'Show estradiol (E2)', _tcShowE2(), '_tcToggleE2');
+    html += _tcCfgToggleRow('#d8a657', 'Use population clearance', _tcUsePopMCR(), '_tcToggleUsePopMCR', 'Ignore my on-cycle draws and hold clearance at the population average.');
+    html += '</div>';
+  }
   // Say what the curve is standing on. A silent gap in the history reads as a low
   // number, not as missing data — which is exactly how six weeks of logged TRT went
   // unnoticed until the level looked wrong (2026-08-07).
@@ -6238,21 +6314,10 @@ function buildTCalc() {
       html += '<button id="tc-zoom-' + z + '" onclick="_tcSetChartZoom(\'' + z + '\')" style="flex:1;background:' + (isA ? 'rgba(102,136,204,0.25)' : 'none') + ';border:1px solid ' + (isA ? '#6688cc66' : 'var(--border)') + ';border-radius:6px;color:' + (isA ? '#6688cc' : 'var(--muted2)') + ';font-size:9px;font-weight:700;letter-spacing:0.8px;cursor:pointer;padding:5px 2px;font-family:inherit">' + z.toUpperCase() + '</button>';
     });
     html += '</div>';
-    html += '<label style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:0.6px;color:var(--muted2);cursor:pointer;margin-bottom:8px;user-select:none">' +
-      '<input type="checkbox" ' + (_tcShowAvg() ? 'checked' : '') + ' onchange="_tcToggleAvgLine(this)" style="accent-color:#5ad1b0;width:13px;height:13px;cursor:pointer;margin:0"> ' +
-      '<span style="color:#5ad1b0">■</span> STEADY-STATE AVERAGE' +
-      '</label>';
-    html += '<label style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:0.6px;color:var(--muted2);cursor:pointer;margin-bottom:8px;user-select:none">' +
-      '<input type="checkbox" ' + (_tcShowE2() ? 'checked' : '') + ' onchange="_tcToggleE2(this)" style="accent-color:#e879c9;width:13px;height:13px;cursor:pointer;margin:0"> ' +
-      '<span style="color:#e879c9">■</span> SHOW ESTRADIOL (E2)' +
-      '</label>';
-    // Henrik, 2026-12-12: use the population clearance instead of solving it from too few
-    // (and biotin-corruptible) on-cycle draws. Off by default; the curve then rests on the
-    // textbook MCR and the badge reads "EST", not "measured".
-    html += '<label style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:0.6px;color:var(--muted2);cursor:pointer;margin-bottom:8px;user-select:none">' +
-      '<input type="checkbox" ' + (_tcUsePopMCR() ? 'checked' : '') + ' onchange="_tcToggleUsePopMCR(this)" style="accent-color:#d8a657;width:13px;height:13px;cursor:pointer;margin:0"> ' +
-      '<span style="color:#d8a657">■</span> USE POPULATION CLEARANCE (IGNORE MY ON-CYCLE DRAWS)' +
-      '</label>';
+    // The steady-state-average, E2 and population-clearance toggles moved into the
+    // graph-options overlay (gear, top-right of this card) on 2026-12-13 — they were an
+    // unreadable 9px stack here. The attribution legend stays: it is the colour key for
+    // the lines on the chart, read while looking at them, not an option tucked away.
     // ── ATTRIBUTION LEGEND ───────────────────────────────────────────────────
     // Only appears when more than one compound feeds the curve; with a single ester
     // there is nothing to attribute. Rows come from _tcAttrRows, the same helper the
@@ -6262,8 +6327,8 @@ function buildTCalc() {
       html += '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-bottom:8px">';
       _attrRows.forEach(function(r) {
         html += '<label style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:0.6px;color:var(--muted2);cursor:pointer;user-select:none">' +
-          '<input type="checkbox" ' + (_tcAttrVisible(r.id) ? 'checked' : '') +
-          ' onchange="_tcToggleAttr(\'' + _esc(String(r.id).replace(/'/g, "\\'")) + '\', this)" style="accent-color:' + r.color + ';width:13px;height:13px;cursor:pointer;margin:0"> ' +
+          '<input type="checkbox" class="tc-ck" ' + (_tcAttrVisible(r.id) ? 'checked' : '') +
+          ' onchange="_tcToggleAttr(\'' + _esc(String(r.id).replace(/'/g, "\\'")) + '\', this)" style="--ck:' + r.color + ';width:13px;height:13px;cursor:pointer;margin:0"> ' +
           '<span style="color:' + r.color + '">■</span> ' + _esc(String(r.label).toUpperCase()) +
           '</label>';
       });
