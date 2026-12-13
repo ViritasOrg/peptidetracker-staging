@@ -14946,11 +14946,18 @@ if (typeof G._tcCfgToggleRow === 'function') {
   check('graph-options row: carries the label and wires its handler',
     _crOn.indexOf('Use population clearance') >= 0 && _crOn.indexOf('onchange="_tcToggleUsePopMCR(this)"') >= 0);
   check('graph-options row: reflects the checked state',
-    /<input type="checkbox" checked/.test(_crOn) && !/<input type="checkbox" checked/.test(_crOff));
+    /class="tc-ck" checked/.test(_crOn) && !/class="tc-ck" checked/.test(_crOff));
   check('graph-options row: label is readable (15px, not greyed) — the whole point of the change',
     /font-size:15px;font-weight:600;color:var\(--text\)/.test(_crOn) && _crOn.indexOf('font-size:9px') < 0);
-  check('graph-options row: checkbox is a real 18px target, tinted to the series colour',
-    /width:18px;height:18px/.test(_crOn) && _crOn.indexOf('accent-color:#d8a657') >= 0);
+  check('graph-options row: checkbox is a real 18px target, tinted to the series colour via --ck',
+    /width:18px;height:18px/.test(_crOn) && /class="tc-ck"/.test(_crOn) && _crOn.indexOf('--ck:#d8a657') >= 0 && _crOn.indexOf('accent-color') < 0);
+  // The native accent-color left a white checkmark on a light fill (1.9–2.6:1, invisible on
+  // iOS WebKit). The series-coloured checkbox now draws its own black tick (8–11:1).
+  var _ckCss = fs.readFileSync(path.join(__dirname, '../css/main.css'), 'utf8');
+  check('coloured checkbox: draws its own box (appearance:none) with the fill from --ck',
+    /input\.tc-ck\{[^}]*appearance:none/.test(_ckCss) && /input\.tc-ck:checked\{[^}]*background:var\(--ck/.test(_ckCss));
+  check('coloured checkbox: the checkmark is solid black (visible on every light series fill), not the browser white',
+    /input\.tc-ck:checked::after\{[^}]*background:#000/.test(_ckCss) && /input\.tc-ck:checked::after\{[^}]*mask:url\(/.test(_ckCss));
   check('graph-options row: sub-line shows only when given, and stays readable at 15px',
     /Ignore my on-cycle draws/.test(_crOn) && !/font-size:1[0-4]px/.test(_crOn) && _crOff.indexOf('Ignore my on-cycle draws') < 0);
   check('graph-options overlay: starts closed', G._tcGraphCfgOpen === false);

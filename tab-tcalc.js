@@ -1990,7 +1990,7 @@ var _tcGraphCfgOpen = false;
 // optional explanatory sub-line. Far larger than the 9px labels it replaces.
 function _tcCfgToggleRow(color, label, checked, handler, sub) {
   var h = '<label style="display:flex;align-items:flex-start;gap:11px;cursor:pointer;user-select:none;padding:10px 0;border-top:1px solid var(--border)">';
-  h += '<input type="checkbox" ' + (checked ? 'checked' : '') + ' onchange="' + handler + '(this)" style="accent-color:' + color + ';width:18px;height:18px;cursor:pointer;margin:1px 0 0;flex:none">';
+  h += '<input type="checkbox" class="tc-ck" ' + (checked ? 'checked' : '') + ' onchange="' + handler + '(this)" style="--ck:' + color + ';width:18px;height:18px;cursor:pointer;margin:1px 0 0">';
   h += '<span style="display:flex;flex-direction:column;gap:3px;min-width:0">';
   h += '<span style="display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:var(--text);line-height:1.3"><span style="color:' + color + ';font-size:15px;flex:none">■</span>' + label + '</span>';
   if (sub) h += '<span style="font-size:15px;color:var(--muted);line-height:1.45">' + sub + '</span>';
@@ -6327,8 +6327,8 @@ function buildTCalc() {
       html += '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-bottom:8px">';
       _attrRows.forEach(function(r) {
         html += '<label style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:0.6px;color:var(--muted2);cursor:pointer;user-select:none">' +
-          '<input type="checkbox" ' + (_tcAttrVisible(r.id) ? 'checked' : '') +
-          ' onchange="_tcToggleAttr(\'' + _esc(String(r.id).replace(/'/g, "\\'")) + '\', this)" style="accent-color:' + r.color + ';width:13px;height:13px;cursor:pointer;margin:0"> ' +
+          '<input type="checkbox" class="tc-ck" ' + (_tcAttrVisible(r.id) ? 'checked' : '') +
+          ' onchange="_tcToggleAttr(\'' + _esc(String(r.id).replace(/'/g, "\\'")) + '\', this)" style="--ck:' + r.color + ';width:13px;height:13px;cursor:pointer;margin:0"> ' +
           '<span style="color:' + r.color + '">■</span> ' + _esc(String(r.label).toUpperCase()) +
           '</label>';
       });
