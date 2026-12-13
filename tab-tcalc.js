@@ -1986,6 +1986,10 @@ function _tcShowAvg() {
 // actually read." The three chart toggles (average / E2 / population clearance) used to
 // be a 9px checkbox stack under the curve; they now live here at a readable size.
 var _tcGraphCfgOpen = false;
+// "More" disclosure under the plasma curve (history note + exposure read-out). Collapsed by
+// default so the graph sits straight under the header; the state persists across rebuilds.
+var _tcMoreOpen = false;
+function _tcSetMoreOpen(el) { _tcMoreOpen = !!(el && el.open); }
 // One toggle row for the overlay: an 18px checkbox + a 15px label (never greyed), with an
 // optional explanatory sub-line. Far larger than the 9px labels it replaces.
 function _tcCfgToggleRow(color, label, checked, onchange, sub) {
@@ -6309,14 +6313,10 @@ function buildTCalc() {
     }
     html += '</div>';
   }
-  // Say what the curve is standing on. A silent gap in the history reads as a low
-  // number, not as missing data — which is exactly how six weeks of logged TRT went
-  // unnoticed until the level looked wrong (2026-08-07).
-  html += _tcHistoryNoteHtml();
-  // Filled by _tcDrawManualChart once the curve has been plotted — it reads the
-  // drawn pmol/L values rather than recomputing them, so it cannot disagree with
-  // the chart above it. Empty until then, and empty when the curve is uncalibrated.
-  html += '<div id="tc-exposure-note"></div>';
+  // The history note ("Built on N checked injections…") and the exposure read-out moved
+  // DOWN into a "More" disclosure under the graph on 2026-12-13 (Henrik: "Move graph up
+  // over all text, hide text behind a More link under graph"). The graph now sits directly
+  // under the header; both notes are built inside the disclosure in the validLog branch.
   // Say the curve is still loading rather than drawing a partial one. See
   // _tcInputsReady — each outstanding fetch calls buildTCalc when it lands, so this
   // resolves on its own within a second or two.
@@ -6336,6 +6336,19 @@ function buildTCalc() {
     // attribution checkboxes all live in the graph-options overlay now (gear, top-right of
     // this card) — Henrik, 2026-12-13: every check belongs under the gear, off the chart.
     html += '<canvas id="tc-main-chart" style="width:100%;display:block;"></canvas>';
+    // "More" disclosure under the graph: the history note and the exposure read-out live
+    // here now (Henrik, 2026-12-13), so the graph sits straight under the header. Native
+    // <details> expands in place (no view shift); _tcMoreOpen persists it across rebuilds,
+    // and #tc-exposure-note stays in the DOM so _tcDrawManualChart fills it whether open or not.
+    html += '<details class="tc-more" ' + (_tcMoreOpen ? 'open ' : '') + 'ontoggle="_tcSetMoreOpen(this)" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px">';
+    html += '<summary style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;color:var(--muted2);font-size:14px;font-weight:700;letter-spacing:0.6px">' +
+      '<span class="tc-more-chev" style="font-size:12px;line-height:1;transition:transform 0.15s">▸</span>MORE<span style="font-weight:500;color:var(--muted);letter-spacing:0.3px">— exposure &amp; data notes</span>' +
+      '</summary>';
+    html += '<div style="padding-top:12px">';
+    html += _tcHistoryNoteHtml();
+    html += '<div id="tc-exposure-note"></div>';
+    html += '</div>';
+    html += '</details>';
     if (mftNum > 0) {
       html += '<button id="tc-hist-save" onclick="tcUpdateSavedHistory(\'tc-hist-save\')" style="width:100%;margin-top:10px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--muted2);font-size:12px;font-weight:600;padding:9px;cursor:pointer">Update saved history</button>';
       html += '<div style="font-size:10px;color:var(--muted2);opacity:0.75;line-height:1.5;margin-top:5px;text-align:center">Saves this exact curve to T-History. It won\'t change on its own — refresh it here whenever you want.</div>';

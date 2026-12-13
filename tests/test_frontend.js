@@ -2783,6 +2783,20 @@ console.log('\n── Editing when a dose was taken ─────────�
   check('T-Calc renders a slot for the exposure note', /id="tc-exposure-note"/.test(tc));
   check('  …filled only after the chart has been drawn',
     /getElementById\('tc-exposure-note'\)/.test(tc));
+  // The graph sits straight under the header; the history note and exposure read-out are
+  // tucked into a "More" disclosure below the canvas (Henrik, 2026-12-13). The exposure
+  // slot must be INSIDE that disclosure, so the <details class="tc-more"> opens before it.
+  check('the exposure note and history note live inside the "More" disclosure under the graph',
+    /<details class="tc-more"[\s\S]*_tcHistoryNoteHtml\(\)[\s\S]*id="tc-exposure-note"[\s\S]*<\/details>/.test(tc)
+    && tc.indexOf('<canvas id="tc-main-chart"') < tc.indexOf('<details class="tc-more"'));
+  check('the "More" disclosure is collapsed by default and persists its own open state',
+    G._tcMoreOpen === false && typeof G._tcSetMoreOpen === 'function'
+    && (G._tcSetMoreOpen({ open: true }), G._tcMoreOpen === true)
+    && (G._tcSetMoreOpen({ open: false }), G._tcMoreOpen === false));
+  var _moreCss = fs.readFileSync(path.join(__dirname, '../css/main.css'), 'utf8');
+  check('the "More" disclosure hides the native marker and turns its chevron down when open',
+    /details\.tc-more > summary::-webkit-details-marker\{display:none/.test(_moreCss)
+    && /details\.tc-more\[open\] > summary \.tc-more-chev\{transform:rotate\(90deg\)/.test(_moreCss));
   check('the readout never writes to stored history',
     !/_tcSsPeakPmol[\s\S]{0,200}(setData|pushT|POST)/.test(tc));
 }
