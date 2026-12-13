@@ -441,3 +441,9 @@
   input.tc-ck{-webkit-appearance:none !important;appearance:none !important;box-sizing:border-box;border:2px solid var(--border-strong);border-radius:4px;background:transparent;cursor:pointer;position:relative;flex:none;margin:0;}
   input.tc-ck:checked{background:var(--ck,var(--accent));border-color:var(--ck,var(--accent));}
   input.tc-ck:checked::after{content:"";position:absolute;inset:0;background:#000;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'/%3E%3C/svg%3E") center/78% no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'/%3E%3C/svg%3E") center/78% no-repeat;}
+  /* The plasma-curve "More" disclosure (history + exposure notes under the graph). The app
+     draws its own chevron, so the browser's default disclosure triangle is removed; the
+     chevron turns down when open (Henrik, 2026-12-13: graph up top, text behind a More link). */
+  details.tc-more > summary{list-style:none;}
+  details.tc-more > summary::-webkit-details-marker{display:none;}
+  details.tc-more[open] > summary .tc-more-chev{transform:rotate(90deg);}
