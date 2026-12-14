@@ -4734,6 +4734,8 @@ function tcUpdateSavedHistory(btnId) {
   });
 }
 
+// The text of the top-right box on the plasma curve: today's calculated free T.
+function _tcTodayBoxText(lvl){return 'Today '+Math.round(lvl)+' pmol/L';}
 function _tcDrawManualChart(canvasId, log, zoom3) {
   var canvas = document.getElementById(canvasId);
   if (!canvas || !log || log.length === 0) return;
@@ -5192,6 +5194,17 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
       ctx.fillStyle = '#000000cc'; ctx.fillRect(PAD.left - 7 - _tw, _nlY - 6, _tw + 6, 12);
       ctx.fillStyle = '#ffffff'; ctx.fillText(_lbl, PAD.left - 4, _nlY + 3);
     }
+  }
+  // Today's free T in a box in the chart's top right corner, in every zoom (Henrik, 2026-12-14: "Add todays
+  // calculated free T in a box in the graphs top right corner, it is hard to read the numbers in the graph but I
+  // don't want to make them bigger"). Same look as the boxed axis label: white on black.
+  if (calFT && _nowLvl > 0) {
+    var _tbTxt = _tcTodayBoxText(_nowLvl);
+    ctx.font = 'bold 13px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'right';
+    var _tbW = (ctx.measureText(_tbTxt).width || 0) + 12, _tbR = PAD.left + cW - 2, _tbY = PAD.top + 2;
+    ctx.fillStyle = '#000000cc'; ctx.fillRect(_tbR - _tbW, _tbY, _tbW, 20);
+    ctx.strokeStyle = '#ffffff66'; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(_tbR - _tbW, _tbY, _tbW, 20);
+    ctx.fillStyle = '#ffffff'; ctx.fillText(_tbTxt, _tbR - 6, _tbY + 14);
   }
 
   sorted.forEach(function(e) {
