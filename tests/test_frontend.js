@@ -24124,6 +24124,28 @@ console.log('\n── Food Edit: Update an entry ──────────�
     const help = fs.readFileSync(path.join(__dirname, '..', 'help.html'), 'utf8');
     check('help page: the profile warning has its section, and the page carries the app icon and manifest', /id="profile-invalid"[\s\S]*What it means[\s\S]*What happens if you ignore it[\s\S]*How to fix it/.test(help) && /rel="icon"[^>]*protocol-icon\.png/.test(help) && /rel="manifest"/.test(help));
   }
+// ── A setting that did not reach the backend is never overwritten by the backend's older value (2026-12-14) ──
+{
+  console.log('\n── Settings sync keeps unsent settings ───────');
+  check('settings sync: a pending key is left out of what the backend overwrites',
+    JSON.stringify(G._settingsOnSync({ 'proto-tab-vis': { a: 1 }, 'pep-theme': 'dark' }, { 'proto-tab-vis': { seq: 1, v: { a: 0 } } })) === '{"pep-theme":"dark"}');
+  check('…and with nothing pending it takes everything', Object.keys(G._settingsOnSync({ a: 1, b: 2 }, {})).length === 2);
+  const _f = G.fetch; let resp = null;
+  G.localStorage.removeItem('pep-settings-pending');
+  G.fetch = async () => resp;
+  resp = { ok: false, status: 401 };
+  const p1 = G.pushPepSettingsToAgent({ 'pep-theme': 'light' });
+  G.fetch = _f;
+  p1.then(function(){
+    check('a failed settings push keeps the setting pending, with its value', (G._pepPending()['pep-theme'] || {}).v === 'light');
+    G.fetch = async () => ({ ok: true, status: 200 }); const p2 = G.pushPepSettingsToAgent({ 'pep-theme': 'light' }); G.fetch = _f; return p2;
+  }).then(function(){
+    check('an OK answer clears it', !G._pepPending()['pep-theme']);
+    G.localStorage.removeItem('pep-settings-pending');
+    if (failed > 0) process.exitCode = 1;
+  }).catch(e => { check('settings sync checks ran', false, String(e && e.stack || e)); process.exitCode = 1; });
+}
+
 // ── The bottom bar and the iOS keyboard ──────────────────────────────────────
 // Henrik, 2026-12-14 (screenshot of the bar mid-screen): "Sometimes menu bar follows scroll".
 {
