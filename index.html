@@ -4193,6 +4193,16 @@ async function wlSetOwn(){var cur=_wlOwn>0?(_wlOwn/1000).toFixed(2):'';
   try{var r=await fetch(AGENT_URL+'/user-settings',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({settings:{'water-goal-ml':ml||null}})});
     if(!r.ok){alert('Not saved: the server answered '+r.status+'.');return;}}catch(e){alert('Not saved: could not reach the server.');return;}
   _wlOwn=ml;if(ml)localStorage.setItem('water-goal-ml',String(ml));else localStorage.removeItem('water-goal-ml');_wlRender();}
+// The bottom bar and the iOS keyboard (Henrik, 2026-12-14, screenshot: "Sometimes menu bar follows scroll"). In the installed
+// iOS app a position:fixed bar is laid out against the viewport the keyboard shortened, and can be left mid-screen, moving with
+// the page, after the keyboard closes. The bar is hidden while a field has the keyboard (body.kb-open) and comes back once no
+// field has it, with a scroll to the same place, which makes iOS lay fixed elements out against the full screen again.
+function _kbField(el){if(!el||!el.tagName)return false;var t=String(el.tagName).toLowerCase();if(t==='textarea')return true;if(t!=='input')return !!el.isContentEditable;
+  return ['button','checkbox','radio','range','submit','reset','file','color','hidden','image'].indexOf(String(el.type||'text').toLowerCase())<0;}
+function _kbSync(){var b=document.body;if(!b||!b.classList)return false;var on=_kbField(document.activeElement);var was=b.classList.contains('kb-open');
+  if(on)b.classList.add('kb-open');else b.classList.remove('kb-open');if(was&&!on&&typeof window!=='undefined'&&window.scrollTo)window.scrollTo(window.pageXOffset||0,window.pageYOffset||0);return on;}
+if(document.addEventListener){document.addEventListener('focusin',_kbSync);document.addEventListener('focusout',function(){setTimeout(_kbSync,60);});}
+if(typeof window!=='undefined'&&window.visualViewport&&window.visualViewport.addEventListener)window.visualViewport.addEventListener('resize',function(){setTimeout(_kbSync,60);});
 </script>
 <script src="inj-writer.js?v=1.963"></script>
 <script src="tab-cycles.js?v=1.963"></script>

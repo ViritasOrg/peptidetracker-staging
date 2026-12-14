@@ -55,7 +55,7 @@
      each side left it wrapping onto two lines on a 375px screen. env() is still
      the floor, so a notch or a curved edge in landscape pushes the row in as it
      always did — only the fixed minimum moved. */
-  .navbar{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:100;padding-bottom:env(safe-area-inset-bottom,0);padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right));}
+  .navbar{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--surface);border-top:1px solid var(--border);z-index:100;padding-bottom:env(safe-area-inset-bottom,0);padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right));}body.kb-open .navbar{display:none;}
   .navbtn{flex:1;background:none;border:none;color:var(--muted2);font-family:var(--font-ui);font-size:11px;font-weight:700;letter-spacing:0.2px;padding:9px 1px 14px;cursor:pointer;transition:color 0.15s;position:relative;white-space:nowrap;}
   .navic{display:block;font-size:26px;line-height:1.2;margin-bottom:2px;font-weight:400;}
   .navbtn.active{color:var(--accent);}

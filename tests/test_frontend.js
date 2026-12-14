@@ -24124,6 +24124,27 @@ console.log('\n── Food Edit: Update an entry ──────────�
     const help = fs.readFileSync(path.join(__dirname, '..', 'help.html'), 'utf8');
     check('help page: the profile warning has its section, and the page carries the app icon and manifest', /id="profile-invalid"[\s\S]*What it means[\s\S]*What happens if you ignore it[\s\S]*How to fix it/.test(help) && /rel="icon"[^>]*protocol-icon\.png/.test(help) && /rel="manifest"/.test(help));
   }
+// ── The bottom bar and the iOS keyboard ──────────────────────────────────────
+// Henrik, 2026-12-14 (screenshot of the bar mid-screen): "Sometimes menu bar follows scroll".
+{
+  console.log('\n── Bottom bar and keyboard ───────');
+  const _b = G.document.body, _ae = G.document.activeElement, _st = G.window.scrollTo;
+  const cls = new Set(); let scrolled = 0;
+  G.document.body = { classList: { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c) } };
+  G.window.scrollTo = () => { scrolled++; };
+  const fe = (tag, type) => ({ tagName: tag, type });
+  check('keyboard: a text, number or date field brings it up; a button, checkbox or slider does not', G._kbField(fe('INPUT', 'text')) && G._kbField(fe('INPUT', 'number')) && G._kbField(fe('INPUT')) && G._kbField(fe('TEXTAREA')) && G._kbField(fe('INPUT', 'date')) && !G._kbField(fe('INPUT', 'checkbox')) && !G._kbField(fe('INPUT', 'range')) && !G._kbField(fe('BUTTON')) && !G._kbField(null));
+  G.document.activeElement = fe('INPUT', 'text'); G._kbSync();
+  check('…the bottom bar hides while a field has the keyboard', cls.has('kb-open') && scrolled === 0);
+  G.document.activeElement = fe('BUTTON'); G._kbSync();
+  check('…and comes back when none has, laid out again by a scroll to the same place', !cls.has('kb-open') && scrolled === 1);
+  G._kbSync();
+  check('…with no scroll when the keyboard was not up', scrolled === 1);
+  check('…the stylesheet hides the bar only then', /body\.kb-open \.navbar\{display:none;\}/.test(fs.readFileSync(path.join(__dirname, '../css/main.css'), 'utf8')));
+  check('…wired to focus moving and the screen resizing', /addEventListener\('focusin',_kbSync\)/.test(fs.readFileSync(htmlPath, 'utf8')) && /addEventListener\('focusout'/.test(fs.readFileSync(htmlPath, 'utf8')) && /visualViewport\.addEventListener\('resize'/.test(fs.readFileSync(htmlPath, 'utf8')));
+  G.document.body = _b; G.document.activeElement = _ae; G.window.scrollTo = _st;
+}
+
   // Henrik, 2026-11-16: "profile in peptidetracker-staging doesnt use the full screen, but macro does?" — a chart drawn
   // while Profile was hidden (the sync redraws it) measured 0, fell back to 300px and pinned style.width to it, so every
   // later draw read 300 again. A chart is 100% wide and measured afresh on every draw.
