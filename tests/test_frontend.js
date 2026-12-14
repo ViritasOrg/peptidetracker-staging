@@ -24141,7 +24141,7 @@ console.log('\n── Food Edit: Update an entry ──────────�
   G._kbSync();
   check('…with no scroll when the keyboard was not up', scrolled === 1);
   check('…the stylesheet hides the bar only then', /body\.kb-open \.navbar\{display:none;\}/.test(fs.readFileSync(path.join(__dirname, '../css/main.css'), 'utf8')));
-  check('…wired to focus moving and the screen resizing', /addEventListener\('focusin',_kbSync\)/.test(html) && /addEventListener\('focusout'/.test(html) && /visualViewport\.addEventListener\('resize'/.test(html));
+  check('…wired to focus moving and the screen resizing', /addEventListener\('focusin',_kbSync\)/.test(fs.readFileSync(htmlPath, 'utf8')) && /addEventListener\('focusout'/.test(fs.readFileSync(htmlPath, 'utf8')) && /visualViewport\.addEventListener\('resize'/.test(fs.readFileSync(htmlPath, 'utf8')));
   G.document.body = _b; G.document.activeElement = _ae; G.window.scrollTo = _st;
 }
 
