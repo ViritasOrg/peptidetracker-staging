@@ -14289,6 +14289,8 @@ if (typeof G._tcDrawManualChart === 'function' && typeof G._tcFreeTSeries === 'f
   check('plasma curve: the top-right box says today\'s free T with its unit', _nvBox==='Today '+Math.round(_nvWhole)+' pmol/L', _nvBox);
   check('…drawn in the month view', _nvM.indexOf(_nvBox)>=0, _nvM.join('|').slice(0,300));
   check('…and in the whole view', _nvTexts.indexOf(_nvBox)>=0);
+  var _tcSrcBox=fs.readFileSync(path.join(__dirname,'../tab-tcalc.js'),'utf8'); var _tcBoxBlk=_tcSrcBox.slice(_tcSrcBox.indexOf('var _tbTxt'),_tcSrcBox.indexOf('var _tbTxt')+700);
+  check('…in the app\'s yellow with dark text, bigger than the 9px axis label', /fillStyle = '#e8a020'/.test(_tcBoxBlk) && /#1a1205/.test(_tcBoxBlk) && /bold 17px/.test(_tcBoxBlk));
   G._tcp.measuredFT=_nvFT; G._tcp.currentDoseMgWk=_nvDose; G._tcBwEntries=_nvBw; G.document.getElementById=_nvGet;
 }
 

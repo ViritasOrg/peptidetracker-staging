@@ -5180,7 +5180,9 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
     ctx.strokeStyle = '#ffffff33'; ctx.lineWidth = 1.5; ctx.setLineDash([]);
     ctx.beginPath(); ctx.moveTo(nowX, PAD.top); ctx.lineTo(nowX, PAD.top + cH); ctx.stroke();
     ctx.fillStyle = '#ffffff99'; ctx.font = 'bold 8px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('today', nowX, PAD.top + 8);
+    // Under the top-right free-T box when the now line runs beneath it, so the box never hides it.
+    var _tbLeftEdge = (calFT && _nowLvl > 0) ? (function(){ ctx.save(); ctx.font = 'bold 17px -apple-system,system-ui,sans-serif'; var w = (ctx.measureText(_tcTodayBoxText(_nowLvl)).width || 0) + 14; ctx.restore(); return PAD.left + cW - 2 - w; })() : Infinity;
+    ctx.fillText('today', nowX, nowX + 15 >= _tbLeftEdge ? PAD.top + 38 : PAD.top + 8);
     if (calFT && _nowLvl > 0) {
       var _nlY = yOf(_nowLvl);
       ctx.strokeStyle = '#ffffff66'; ctx.lineWidth = 1; ctx.setLineDash([2,2]);
@@ -5197,14 +5199,16 @@ function _tcDrawManualChart(canvasId, log, zoom3) {
   }
   // Today's free T in a box in the chart's top right corner, in every zoom (Henrik, 2026-12-14: "Add todays
   // calculated free T in a box in the graphs top right corner, it is hard to read the numbers in the graph but I
-  // don't want to make them bigger"). Same look as the boxed axis label: white on black.
+  // don't want to make them bigger"); then "use the yellow and bigger than the current label I cant read": the app's
+  // amber (#e8a020) with dark text, bold 17px, well above the 9px axis label.
   if (calFT && _nowLvl > 0) {
     var _tbTxt = _tcTodayBoxText(_nowLvl);
-    ctx.font = 'bold 13px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'right';
-    var _tbW = (ctx.measureText(_tbTxt).width || 0) + 12, _tbR = PAD.left + cW - 2, _tbY = PAD.top + 2;
-    ctx.fillStyle = '#000000cc'; ctx.fillRect(_tbR - _tbW, _tbY, _tbW, 20);
-    ctx.strokeStyle = '#ffffff66'; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(_tbR - _tbW, _tbY, _tbW, 20);
-    ctx.fillStyle = '#ffffff'; ctx.fillText(_tbTxt, _tbR - 6, _tbY + 14);
+    ctx.font = 'bold 17px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'right';
+    var _tbW = (ctx.measureText(_tbTxt).width || 0) + 14, _tbH = 26, _tbR = PAD.left + cW - 2, _tbY = PAD.top + 2;
+    ctx.fillStyle = '#e8a020';
+    if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(_tbR - _tbW, _tbY, _tbW, _tbH, 4); ctx.fill(); }
+    else { ctx.fillRect(_tbR - _tbW, _tbY, _tbW, _tbH); }
+    ctx.fillStyle = '#1a1205'; ctx.fillText(_tbTxt, _tbR - 7, _tbY + 19);
   }
 
   sorted.forEach(function(e) {
