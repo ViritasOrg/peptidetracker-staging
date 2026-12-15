@@ -24154,6 +24154,21 @@ console.log('\n── Food Edit: Update an entry ──────────�
   }).catch(e => { check('settings sync checks ran', false, String(e && e.stack || e)); process.exitCode = 1; });
 }
 
+// ── Deploy: does prod have the latest staging (Henrik, 2026-12-15: "in red if not updated"); same block in Workout ──
+{
+  console.log('\n── Deploy: does prod have the latest staging ───────');
+  const behind = G._prodStagingHtml('1.384', '1.960', '1.966');
+  check('prod on an older staging build: a red line says it is not updated, with the fix and a link to why',
+    /data-prod-behind="1"/.test(behind) && /#ef4444/.test(behind) && /it has staging v1\.960, staging is on v1\.966/.test(behind) && /Push to Prod/.test(behind) && /help\.html#prod-behind/.test(behind), behind);
+  const cur = G._prodStagingHtml('1.385', '1.966', '1.966');
+  check('prod on this staging build: a green line says it has the latest', /data-prod-current="1"/.test(cur) && /#22c55e/.test(cur) && !/data-prod-behind/.test(cur));
+  check('unknown which build prod carries: no red, no green', !/data-prod-behind|data-prod-current/.test(G._prodStagingHtml('1.385', null, '1.966')));
+  check('the build prod carries comes from its staging-version.json', G._prodFromStaging({ version: '1.966' }, null, '1.385') === '1.966');
+  check('…else from a successful push this device watched land on the version prod runs', G._prodFromStaging(null, { conclusion: 'success', stagingVer: '1.965', prodVer: '1.385' }, '1.385') === '1.965');
+  check('…never from a push prod has since moved on from', G._prodFromStaging(null, { conclusion: 'success', stagingVer: '1.950', prodVer: '1.380' }, '1.385') === null);
+  check('the help page explains the red line', /<section id="prod-behind">[\s\S]*What it means[\s\S]*What happens if you ignore it[\s\S]*How to fix it/.test(fs.readFileSync(path.join(__dirname, '../help.html'), 'utf8')));
+}
+
 // ── The bottom bar and the iOS keyboard ──────────────────────────────────────
 // Henrik, 2026-12-14 (screenshot of the bar mid-screen): "Sometimes menu bar follows scroll".
 {
