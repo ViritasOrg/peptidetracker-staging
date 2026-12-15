@@ -81,6 +81,9 @@ jobs:
           # next file somebody adds. An extension list cannot be forgotten the way a
           # name-shaped glob can.
           [ -f ../staging/manifest.json ] && cp ../staging/manifest.json ./
+          # The staging build this promotion carries, read by the Deploy card's "prod has the latest staging" line
+          # (Henrik, 2026-12-15). Prod keeps its own version.json; this is a separate file.
+          cp ../staging/version.json ./staging-version.json
           [ -d ../staging/css ] && cp -r ../staging/css ./
           for ext in png jpg jpeg svg webp gif ico; do
             for f in ../staging/*."$ext"; do
