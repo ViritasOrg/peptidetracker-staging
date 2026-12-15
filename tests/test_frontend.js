@@ -14988,6 +14988,28 @@ if (typeof G._tcCfgToggleRow === 'function') {
   check('graph-options row: sub-line shows only when given, and stays readable at 15px',
     /Ignore my on-cycle draws/.test(_crOn) && !/font-size:1[0-4]px/.test(_crOn) && _crOff.indexOf('Ignore my on-cycle draws') < 0);
   check('graph-options overlay: starts closed', G._tcGraphCfgOpen === false);
+  // Henrik, 2026-12-15: "clicking the gear icon to see graph settings is clipped in the UI by the Injection card below the
+  // grah, it should be floating above all cards on page". .card has overflow:hidden, which cut the panel off.
+  check('graph-options overlay: while open the plasma card lets it out and sits above the cards below',
+    G._tcPlasmaCardStyle(true) === 'position:relative;overflow:visible;z-index:30');
+  check('…and closed, the card is its normal clipped self', G._tcPlasmaCardStyle(false) === 'position:relative');
+  {
+    const _tcs = fs.readFileSync(path.join(__dirname, '../tab-tcalc.js'), 'utf8');
+    check('…the plasma card renders with that style', _tcs.indexOf(`html += '<div class="card" id="tc-plasma-card" style="' + _tcPlasmaCardStyle(_tcGraphCfgOpen) + '">';`) >= 0);
+    const els = {}, mk = id => ({ id, style: {}, attr: null, setAttribute(k, v) { this.attr = v; }, contains: () => false });
+    ['tc-graph-cfg', 'tc-gear-btn', 'tc-plasma-card'].forEach(id => { els[id] = mk(id); });
+    const vm = require('vm');
+    const a = _tcs.indexOf('var _tcGraphCfgOpen = false;'), b = _tcs.indexOf('function _tcGraphCfgOutside(e) {');
+    const e = _tcs.indexOf('\n}\n', b) + 3;
+    const C = vm.createContext({ setTimeout: f => f(), document: { getElementById: id => els[id], addEventListener() {}, removeEventListener() {} } });
+    vm.runInContext(_tcs.slice(a, e), C);
+    C._tcToggleGraphCfg({ stopPropagation() {} });
+    check('…opening the gear unclips the card in place', els['tc-plasma-card'].attr === 'position:relative;overflow:visible;z-index:30' && els['tc-graph-cfg'].style.display === 'block');
+    C._tcToggleGraphCfg({ stopPropagation() {} });
+    check('…closing puts the clip back', els['tc-plasma-card'].attr === 'position:relative');
+    C._tcToggleGraphCfg({ stopPropagation() {} }); C._tcGraphCfgOutside({ target: {} });
+    check('…a click outside closes it and puts the clip back too', els['tc-plasma-card'].attr === 'position:relative' && els['tc-graph-cfg'].style.display === 'none');
+  }
 }
 
 // The line's premise: at steady state the MEAN is set by mg/day (dose ÷ interval),
