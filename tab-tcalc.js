@@ -2006,6 +2006,11 @@ function _tcCfgToggleRow(color, label, checked, onchange, sub) {
 // not shift and the panel survives the canvas redraw that each option triggers. A click
 // anywhere else closes it (the listener is armed only while it is open, and the panel and
 // gear stop propagation so clicking them does not immediately re-close it).
+// The plasma-curve card's style: the positioning context for the overlay, and while it is open, unclipped and above
+// the cards that follow it, so the whole panel floats over them.
+function _tcPlasmaCardStyle(open) {
+  return 'position:relative' + (open ? ';overflow:visible;z-index:30' : '');
+}
 function _tcToggleGraphCfg(ev) {
   if (ev && ev.stopPropagation) ev.stopPropagation();
   if (typeof document === 'undefined') { _tcGraphCfgOpen = !_tcGraphCfgOpen; return; }
@@ -2013,6 +2018,8 @@ function _tcToggleGraphCfg(ev) {
   var gear  = document.getElementById('tc-gear-btn');
   _tcGraphCfgOpen = !_tcGraphCfgOpen;
   if (panel) panel.style.display = _tcGraphCfgOpen ? 'block' : 'none';
+  var card = document.getElementById('tc-plasma-card');
+  if (card) card.setAttribute('style', _tcPlasmaCardStyle(_tcGraphCfgOpen));
   if (gear) {
     gear.style.color = _tcGraphCfgOpen ? '#d8a657' : 'var(--muted2)';
     gear.style.borderColor = _tcGraphCfgOpen ? '#d8a657' : 'var(--border)';
@@ -2033,6 +2040,8 @@ function _tcGraphCfgOutside(e) {
   _tcGraphCfgOpen = false;
   if (panel) panel.style.display = 'none';
   if (gear) { gear.style.color = 'var(--muted2)'; gear.style.borderColor = 'var(--border)'; }
+  var card = document.getElementById('tc-plasma-card');
+  if (card) card.setAttribute('style', _tcPlasmaCardStyle(false));
   document.removeEventListener('click', _tcGraphCfgOutside, true);
 }
 
@@ -6284,7 +6293,10 @@ function buildTCalc() {
     ? (_tcCompInfo(validLog[0].compId).dot || '#e8a020') : '#e8a020';
   // The card is the positioning context for the graph-options overlay (gear ▸ panel).
   var _cfgAvail = _tcInputsReady() && validLog.length > 0;
-  html += '<div class="card" style="position:relative">';
+  // While the overlay is open the card lets it out and sits above the cards below (Henrik, 2026-12-15: "clicking the gear
+  // icon to see graph settings is clipped in the UI by the Injection card below the grah, it should be floating above all
+  // cards on page"): .card clips with overflow:hidden, so the panel was cut off at the card's bottom edge.
+  html += '<div class="card" id="tc-plasma-card" style="' + _tcPlasmaCardStyle(_tcGraphCfgOpen) + '">';
   html += '<div class="card-header"><div class="card-title-wrap">';
   html += '<div class="card-dot" style="background:' + chartDot + '"></div>';
   html += '<div class="card-title">PLASMA CURVE</div></div>';
