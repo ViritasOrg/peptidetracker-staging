@@ -4223,9 +4223,20 @@ async function wlSetOwn(){var cur=_wlOwn>0?(_wlOwn/1000).toFixed(2):'';
 function _kbField(el){if(!el||!el.tagName)return false;var t=String(el.tagName).toLowerCase();if(t==='textarea')return true;if(t!=='input')return !!el.isContentEditable;
   return ['button','checkbox','radio','range','submit','reset','file','color','hidden','image'].indexOf(String(el.type||'text').toLowerCase())<0;}
 function _kbSync(){var b=document.body;if(!b||!b.classList)return false;var on=_kbField(document.activeElement);var was=b.classList.contains('kb-open');
-  if(on)b.classList.add('kb-open');else b.classList.remove('kb-open');if(was&&!on&&typeof window!=='undefined'&&window.scrollTo)window.scrollTo(window.pageXOffset||0,window.pageYOffset||0);return on;}
+  if(on)b.classList.add('kb-open');else b.classList.remove('kb-open');if(was&&!on&&typeof window!=='undefined'&&window.scrollTo)window.scrollTo(window.pageXOffset||0,window.pageYOffset||0);if(was&&!on&&typeof _navPin==='function')setTimeout(_navPin,120);return on;}
 if(document.addEventListener){document.addEventListener('focusin',_kbSync);document.addEventListener('focusout',function(){setTimeout(_kbSync,60);});}
-if(typeof window!=='undefined'&&window.visualViewport&&window.visualViewport.addEventListener)window.visualViewport.addEventListener('resize',function(){setTimeout(_kbSync,60);});
+// Henrik, 2026-12-16 (screenshot: the bar mid-screen again on Log, no keyboard): the re-layout above is not enough, iOS can
+// keep the layout viewport short after the keyboard closes. The bar is now pinned to what is on screen: it is moved by the
+// gap between the bottom of the visible area (visualViewport) and the bottom the fixed bar is laid out against, whenever
+// the visible area resizes or scrolls or the page scrolls. With no gap (every other browser) it is left untouched.
+function _navGap(vv,innerH){if(!vv||!(vv.height>0)||!(innerH>0)||(vv.scale&&Math.abs(vv.scale-1)>0.01))return 0;
+  var g=Math.round((vv.offsetTop||0)+vv.height-innerH);return Math.abs(g)<2?0:g;}
+function _navPin(){if(typeof window==='undefined'||!document.querySelector)return 0;var bar=document.querySelector('.navbar');if(!bar)return 0;
+  var g=_navGap(window.visualViewport,window.innerHeight);bar.style.transform=g?'translateY('+g+'px)':'';return g;}
+if(typeof window!=='undefined'&&window.visualViewport&&window.visualViewport.addEventListener){
+  window.visualViewport.addEventListener('resize',function(){setTimeout(_kbSync,60);_navPin();setTimeout(_navPin,120);});
+  window.visualViewport.addEventListener('scroll',_navPin);}
+if(typeof window!=='undefined'&&window.addEventListener){window.addEventListener('scroll',_navPin,{passive:true});window.addEventListener('resize',_navPin);}
 </script>
 <script src="inj-writer.js?v=1.969"></script>
 <script src="tab-cycles.js?v=1.969"></script>
