@@ -24245,3 +24245,31 @@ console.log('\n── Food Edit: Update an entry ──────────�
   }
   if (failed > 0) process.exitCode = 1;
 })();
+
+// ── Resume sync (2026-12-20, same as Workout): coming back to the app fetches the user's
+// records again, not only at a cold start, so Copy to Stage shows without a restart.
+{
+  const names = ['syncPeptideLogFromAgent','syncPepSettingsFromAgent','syncFeaturesFromAgent','refreshInjectionsCache','syncSupplementsFromAgent','syncSupplementLogFromAgent','syncMedsFromAgent','syncMedLogFromAgent','syncCyclesFromAgent'];
+  const saved = {}; G.__rsSync = {};
+  names.forEach(n => { saved[n] = vm.runInContext(n, sandbox); vm.runInContext(n + '=function(){__rsSync.' + n + '=(__rsSync.' + n + '||0)+1;};', sandbox); });
+  const prevTab = vm.runInContext('_currentTab', sandbox), prevVis = G.document.visibilityState;
+  G.__rsTok = [vm.runInContext('_sessionToken', sandbox), vm.runInContext('_googleToken', sandbox)];
+  vm.runInContext("_lastResumeSync=0;_sessionToken='';_googleToken='';_currentTab='today';", sandbox);
+  G.document.visibilityState = 'visible';
+  const signedOut = vm.runInContext('_onAppResume()', sandbox);
+  vm.runInContext("_sessionToken='t';", sandbox);
+  G.document.visibilityState = 'hidden';
+  const hidden = vm.runInContext('_onAppResume()', sandbox);
+  G.document.visibilityState = 'visible';
+  const ran = vm.runInContext('_onAppResume()', sandbox);
+  const again = vm.runInContext('_onAppResume()', sandbox);
+  check('resume: coming back fetches the dose log, settings, injections, supplements and meds again',
+    ran === true && names.filter(n => n !== 'syncCyclesFromAgent').every(n => G.__rsSync[n] === 1) && !G.__rsSync.syncCyclesFromAgent, JSON.stringify(G.__rsSync));
+  check('resume: not while signed out, not while hidden, not twice within 30 s', signedOut === false && hidden === false && again === false);
+  vm.runInContext("_lastResumeSync=Date.now()-31000;_currentTab='cycles';", sandbox);
+  check('resume: after 30 s it syncs again, and the Cycles tab fetches its cycle', vm.runInContext('_onAppResume()', sandbox) === true && G.__rsSync.syncPeptideLogFromAgent === 2 && G.__rsSync.syncCyclesFromAgent === 1);
+  G.document.visibilityState = prevVis; G.__rsTab = prevTab;
+  names.forEach(n => { G.__rsF = saved[n]; vm.runInContext(n + '=__rsF;', sandbox); });
+  vm.runInContext('_sessionToken=__rsTok[0];_googleToken=__rsTok[1];_currentTab=__rsTab;', sandbox);
+  if (failed > 0) process.exitCode = 1;
+}
