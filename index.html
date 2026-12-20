@@ -4197,6 +4197,7 @@ async function buildWaterLog(){_wlErr='';_wlLoading=true;_wlRender();
     await Promise.all([_wlLoadTarget(),_wlLoadOwn()]);
   }finally{_wlLoading=false;}
   _wlRender();}
+var _lastResumeSync=0;function _onAppResume(){if(typeof document==='undefined'||document.visibilityState!=='visible')return false;if(!(_sessionToken||_googleToken))return false;var now=Date.now();if(now-_lastResumeSync<30000)return false;_lastResumeSync=now;syncPeptideLogFromAgent();syncPepSettingsFromAgent();syncFeaturesFromAgent();refreshInjectionsCache();if(typeof syncSupplementsFromAgent==='function'){syncSupplementsFromAgent();syncSupplementLogFromAgent();}if(typeof syncMedsFromAgent==='function'){syncMedsFromAgent();syncMedLogFromAgent();}if(_currentTab==='cycles'&&typeof syncCyclesFromAgent==='function')syncCyclesFromAgent();return true;}if(typeof document!=='undefined')document.addEventListener('visibilitychange',_onAppResume);
 function _wlReloadIfShown(){if(typeof document==='undefined'||document.hidden)return;var el=document.getElementById('water-log-body');if(el&&el.offsetParent!==null)buildWaterLog();}
 if(typeof document!=='undefined'&&document.addEventListener)document.addEventListener('visibilitychange',_wlReloadIfShown);
 async function wlAdd(ml){if(_wlBusy)return;_wlBusy=true;_wlErr='';_wlRender();
