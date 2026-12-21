@@ -447,3 +447,9 @@
   details.tc-more > summary{list-style:none;}
   details.tc-more > summary::-webkit-details-marker{display:none;}
   details.tc-more[open] > summary .tc-more-chev{transform:rotate(90deg);}
+
+/* Settings tab strip (2026-12-21, same as Workout) */
+.s-group[hidden]{display:none;}
+.s-tabstrip{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px;}
+.s-tabchip{min-width:0;min-height:40px;padding:8px 6px;border-radius:20px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font-size:15px;font-weight:600;font-family:var(--font-ui);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.s-tabchip.on{background:var(--accent);color:#000;border-color:transparent;}

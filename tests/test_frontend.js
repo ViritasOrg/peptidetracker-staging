@@ -20058,11 +20058,40 @@ console.log('\n── Onboarding tour + What\'s new ─────────�
   // "you hadnt moved App version up in peptide tracker": App card (version) first and open, Push to Prod second, the
   // intro button third.
   check('Settings opens with the App card (version), open',
-    /id="tab-settings">\s*<div[^>]*>\s*<div class="s-sec-hdr open"[^>]*>App<\/div>\s*<div class="s-sec-body" id="s-sec-app">[\s\S]*?id="s-version"/.test(html));
+    /id="tab-settings">\s*<div class="s-tabstrip"[^>]*>[\s\S]*?<\/div>\s*<div class="s-group" data-s-group="general">\s*<div[^>]*>\s*<div class="s-sec-hdr open"[^>]*>App<\/div>\s*<div class="s-sec-body" id="s-sec-app">[\s\S]*?id="s-version"/.test(html));
   const _st = html.slice(html.indexOf('id="tab-settings"'));
   check('  …then the Push to Prod card, then "Watch the intro again", before every other section',
     _st.indexOf('id="s-sec-app"') < _st.indexOf('id="s-deploy-card"') && _st.indexOf('id="s-deploy-card"') < _st.indexOf('id="tour-replay-btn"') &&
     _st.indexOf('id="tour-replay-btn"') < _st.indexOf("toggleSSec('backend')") && /id="tour-replay-btn"[^>]*>[^<]*<span[^>]*>▶<\/span>Watch the intro again<\/button>/.test(_st));
+  // Henrik, 2026-12-21: "Sort Peptide Tracker settings into tabs too" (same as Workout; his mapping pick).
+  {
+    const css = fs.readFileSync(path.join(path.dirname(path.resolve(htmlPath)), 'css', 'main.css'), 'utf8');
+    const strip = html.match(/<div class="s-tabstrip"[^>]*>([\s\S]*?)<\/div>/);
+    const chips = strip ? [...strip[1].matchAll(/data-s-tab="([a-z]+)"[^>]*>([A-Za-z]+)</g)].map(m => m[1] + ':' + m[2]) : [];
+    check('settings tabs: a strip of Today, Plan, Timeline, Levels, Labs, Profile, More, General, General picked', chips.join(',') === 'today:Today,plan:Plan,timeline:Timeline,levels:Levels,labs:Labs,profile:Profile,more:More,general:General' && /class="s-tabchip on" data-s-tab="general" aria-selected="true"/.test(html), chips.join(','));
+    const grp = g => { const m = html.match(new RegExp('<div class="s-group" data-s-group="' + g + '"[^>]*>([\\s\\S]*?)\\n    </div>\\n    <div class="s-group"|<div class="s-group" data-s-group="' + g + '"[^>]*>([\\s\\S]*?)\\n    </div>\\n  </div>')); return m ? (m[1] || m[2]) : ''; };
+    const has = (g, ids) => ids.every(id => grp(g).includes(id));
+    check('settings tabs: Today holds its Show switches and food import', has('today', ['id="s-tabs-today"', 'id="fl-import-card"']));
+    check('settings tabs: Plan holds its Show switches, Rebuild Schedule and Research & References', has('plan', ['id="s-tabs-plan"', 'id="s-rebuild-card"', 'id="s-refs-card"']));
+    check('settings tabs: Levels holds its Show switches and Stored Doses', has('levels', ['id="s-tabs-levels"', 'id="s-stored-card"']));
+    check('settings tabs: Timeline, Labs, Profile and More hold their Show switches', has('timeline', ['id="s-tabs-timeline"']) && has('labs', ['id="s-tabs-labs"']) && has('profile', ['id="s-tabs-profile"']) && has('more', ['id="s-tabs-more"']));
+    check('settings tabs: General holds App, Deploy, intro, Backend, AI key, Appearance, cache, Export, staging data, Data and Account', has('general', ['id="s-sec-app"', 'id="s-deploy-card"', 'tour-replay-btn', 'id="s-sec-backend"', 'id="fl-key-card"', 'id="s-appearance-card"', 'id="s-cache-card"', 'id="s-export-card"', 'id="s-stagecopy-card"', 'id="s-sec-data"', 'id="s-sec-account"']));
+    check('settings tabs: the one Tabs card is gone', !html.includes('id="s-tabs-card"'));
+    check('settings tabs: every tab\'s Show switch lands in exactly one group', Object.keys(vm.runInContext('TAB_LABELS', sandbox)).every(id => ['today', 'plan', 'timeline', 'levels', 'labs', 'profile', 'more'].filter(g => G._tabVisGroupHtml(g).includes("toggleTabVis('" + id + "')")).length === 1));
+    check('settings tabs: Levels shows Levels, T-Calc, T-History and Dose Finder; Profile shows Profile', /Show Levels[\s\S]*Show T-Calc[\s\S]*Show T-History[\s\S]*Show Dose Finder/.test(G._tabVisGroupHtml('levels')) && /Show Profile/.test(G._tabVisGroupHtml('profile')) && !/Show T-Calc/.test(G._tabVisGroupHtml('today')));
+    const mk = (attr, v) => { const o = { hidden: false, attrs: { [attr]: v }, _c: new Set(), getAttribute: k => o.attrs[k], setAttribute: (k, x) => { o.attrs[k] = x; }, classList: { toggle: (c, on) => { if (on) o._c.add(c); else o._c.delete(c); } } }; return o; };
+    const names = ['general', 'today', 'plan', 'timeline', 'levels', 'labs', 'profile', 'more'];
+    const groups = names.map(g => mk('data-s-group', g)), tabs = names.map(g => mk('data-s-tab', g));
+    const _doc = G.document;
+    G.document = Object.assign({}, _doc, { getElementById: id => id === 'tab-settings' ? { querySelectorAll: q => q === '[data-s-group]' ? groups : q === '[data-s-tab]' ? tabs : [] } : (_doc.getElementById ? _doc.getElementById(id) : null) });
+    G.setSettingsTab('levels');
+    check('settings tabs: picking Levels shows only the Levels group and marks its chip, in place', groups.filter(g => !g.hidden).map(g => g.attrs['data-s-group']).join() === 'levels' && tabs.filter(t => t._c.has('on')).map(t => t.attrs['data-s-tab']).join() === 'levels' && tabs[4].attrs['aria-selected'] === 'true' && !/scrollTo|location/.test(String(G.setSettingsTab)));
+    G.setSettingsTab('bogus');
+    check('settings tabs: an unknown tab changes nothing', groups.filter(g => !g.hidden).map(g => g.attrs['data-s-group']).join() === 'levels');
+    G.setSettingsTab('general'); G.document = _doc;
+    check('settings tabs: a jump to a card (food key buttons) opens the tab that holds it', /closest\('\[data-s-group\]'\)[\s\S]*setSettingsTab/.test(String(G._flOpenSettingsAt)));
+    check('settings tabs: chips are 15px text (readable rule) and a hidden group really hides', /\.s-tabchip\{[^}]*font-size:15px/.test(css) && /\.s-group\[hidden\]\{display:none;\}/.test(css));
+  }
   const ov = trk('onboarding-overlay'); ov.classList.add('hidden');
   const dots = trk('ob-dots'), backB = trk('ob-back'), nextB = trk('ob-next'), skipB = trk('ob-skip-btn'), body = trk('ob-body');
   Object.defineProperty(body, 'innerHTML', { set() {}, get() { return ''; } }); Object.defineProperty(dots, 'innerHTML', { set() {}, get() { return ''; } });
